@@ -3,6 +3,7 @@ import logging
 from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.api.routes.auth import router as auth_router
@@ -13,6 +14,7 @@ from app.api.routes.product_sources import router as product_sources_router
 from app.api.routes.products import router as products_router
 from app.api.routes.sources import router as sources_router
 from app.api.routes.websocket import router as websocket_router
+from app.api.v1 import api_router
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.core.redis import redis_client
@@ -96,6 +98,16 @@ app.add_middleware(
     https_only=settings.is_production,
 )
 
+if settings.cors_origins:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origins,
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type"],
+        max_age=600,
+    )
+
 app.include_router(auth_router)
 app.include_router(health_router)
 app.include_router(dashboard_router)
@@ -104,3 +116,4 @@ app.include_router(products_router)
 app.include_router(product_sources_router)
 app.include_router(sources_router)
 app.include_router(websocket_router)
+app.include_router(api_router, prefix="/api/v1")

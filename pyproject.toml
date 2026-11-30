@@ -13,6 +13,7 @@ dependencies = [
     "jinja2>=3.1.6",
     "psycopg[binary]>=3.2",
     "pydantic-settings>=2.4",
+    "pyjwt>=2.9",
     "python-multipart>=0.0.33",
     "redis[hiredis]>=5,<8",  # fakeredis 2.40 is incompatible with redis>=8
     "sqlmodel>=0.0.22",

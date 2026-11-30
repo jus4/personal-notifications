@@ -89,8 +89,20 @@ class ProductRepository:
         page: int = 1,
         per_page: int = 25,
         q: str | None = None,
+        category_slug: str | None = None,
+        manufacturer_slug: str | None = None,
     ) -> ProductPage:
-        count_statement = select(func.count(col(Product.id)))
+        count_statement = (
+            select(func.count(col(Product.id)))
+            .outerjoin(
+                Category,
+                col(Product.category_id) == col(Category.id),
+            )
+            .outerjoin(
+                Manufacturer,
+                col(Product.manufacturer_id) == col(Manufacturer.id),
+            )
+        )
         statement = (
             select(
                 Product,
@@ -117,8 +129,15 @@ class ProductRepository:
             .group_by(col(Product.id), col(Manufacturer.id), col(Category.id))
             .order_by(col(Product.updated_at).desc(), col(Product.id).desc())
         )
+        conditions = []
         if q:
-            condition = col(Product.title).ilike(f"%{q}%")
+            conditions.append(col(Product.title).ilike(f"%{q}%"))
+        if category_slug:
+            conditions.append(col(Category.slug) == category_slug)
+        if manufacturer_slug:
+            conditions.append(col(Manufacturer.slug) == manufacturer_slug)
+
+        for condition in conditions:
             count_statement = count_statement.where(condition)
             statement = statement.where(condition)
 
@@ -150,6 +169,21 @@ class ProductRepository:
             pages=pages,
             per_page=per_page,
         )
+
+    def list_categories(self) -> list[tuple[Category, int]]:
+        statement = (
+            select(Category, func.count(col(Product.id)))
+            .outerjoin(Product, col(Product.category_id) == col(Category.id))
+            .group_by(
+                col(Category.id),
+                col(Category.name),
+                col(Category.slug),
+                col(Category.created_at),
+                col(Category.updated_at),
+            )
+            .order_by(col(Category.name))
+        )
+        return [(row[0], row[1] or 0) for row in self.session.exec(statement).all()]
 
     def get_product(self, product_id: int) -> Product | None:
         return self.session.get(Product, product_id)
