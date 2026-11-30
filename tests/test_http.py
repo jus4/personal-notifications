@@ -119,6 +119,35 @@ def test_fetch_json_sends_configured_user_agent(
     assert fake_httpx.instances[0].kwargs["headers"]["User-Agent"] == "test-agent"
 
 
+def test_fetch_json_uses_curl_cffi_session(
+    fake_html_session: type[FakeAsyncSession],
+) -> None:
+    url = "https://example.test/products/solution.js"
+    profile = ResolvedHttpProfile(
+        client="curl_cffi",
+        impersonate="chrome",
+        user_agent=None,
+        proxy_url="http://proxy.test:8080",
+        timeout_seconds=30.0,
+        http_version=None,
+    )
+    fake_html_session.response_factory = lambda call, requested: FakeResponse(
+        200,
+        text='{"price": 13890}',
+    )
+
+    assert asyncio.run(http.fetch_json(url, profile=profile)) == {"price": 13890}
+
+    session = fake_html_session.instances[0]
+    assert session.kwargs["impersonate"] == "chrome"
+    assert session.kwargs["timeout"] == 30.0
+    assert session.kwargs["headers"]["Accept"] == "application/json"
+    assert session.kwargs["proxies"] == {
+        "http": "http://proxy.test:8080",
+        "https": "http://proxy.test:8080",
+    }
+
+
 def test_fetch_text_configures_impersonation_and_html_proxy(
     fake_html_session: type[FakeAsyncSession],
     settings: Any,

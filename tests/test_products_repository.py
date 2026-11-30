@@ -124,7 +124,8 @@ def test_update_scraped_source_and_product_detail(session: Session) -> None:
     assert detail.currency == "EUR"
     assert detail.last_scraped_at == scraped_at
     assert detail.image_url == "https://example.test/large.jpg"
-    assert detail.sizes == ["34", "34,5", "35"]
+    assert detail.sizes == ["34", "34.5", "35"]
+    assert detail.sources[0].sizes == ["34", "34.5", "35"]
     assert detail.sources[0].source.slug == "bergfreunde"
     assert detail.sources[0].link.external_id == "301-0448"
 

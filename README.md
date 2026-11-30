@@ -163,9 +163,10 @@ slug). The response contains `items`, `total`, `page`, `per_page`, and `pages`.
 Prices are serialized as decimal strings.
 
 `GET /api/v1/products/{id}` includes the product's linked shop offers inline
-under `sources`. Products without linked offers return `"sources": []`. The
-`GET /api/v1/products/{id}/sources` endpoint remains available when only the
-offers are needed.
+under `sources`. Each source includes its available `sizes`, and the response
+also keeps a top-level `sizes` union for compatibility. Products without linked
+offers return `"sources": []`. The `GET /api/v1/products/{id}/sources` endpoint
+remains available when only the offers are needed.
 
 Invalid, missing, or expired tokens return `401`. The frontend should request a
 new token and retry the request.
@@ -201,6 +202,27 @@ uv run python -m app.cli sources add \
       "client": "curl_cffi",
       "impersonate": "none",
       "user_agent": "curl/8.14.1",
+      "proxy_env": "SCRAPER_HTML_PROXY_URL",
+      "timeout_seconds": 30
+    }
+  }'
+```
+
+JSON sources default to `httpx`. Set `http.client` to `curl_cffi`
+explicitly when a JSON source needs browser impersonation or the proxy.
+The proxy URL itself stays in an environment variable; store only its name
+in `proxy_env`:
+
+```bash
+uv run python -m app.cli sources add \
+  --slug aminoporssi \
+  --kind products \
+  --adapter aminoporssi_shopify \
+  --url https://www.aminoporssi.fi/ \
+  --config-json '{
+    "http": {
+      "client": "curl_cffi",
+      "impersonate": "chrome",
       "proxy_env": "SCRAPER_HTML_PROXY_URL",
       "timeout_seconds": 30
     }
@@ -294,6 +316,24 @@ before category support (version 1) are rejected, so re-export before ingesting.
 Without `--source`, `products export` includes every product source. These
 commands are manual one-time tools and are not part of the schedulers or cron
 examples above.
+
+## Normalize product sizes
+
+Product offer sizes are stored as EU sizes (`36`, `36.5`, `37`). The scrapers
+normalize shop-specific labels such as `EU 36 1/2`, `EUR 34.5 (UK 2)`, and
+`UK 10 (EUR 45)` before writing them. Non-shoe labels such as `M` and `XS/S`
+are preserved.
+
+To normalize sizes that are already stored in the database, run the migration
+command. It defaults to a dry run and only writes with `--apply`:
+
+```bash
+uv run python -m app.cli products normalize-sizes --dry-run
+uv run python -m app.cli products normalize-sizes --source bergfreunde --apply
+```
+
+The command is idempotent and reports the number of offers changed per product
+source. `raw_data` keeps the original scraped labels.
 
 ## Tests and linting
 
@@ -412,7 +452,8 @@ The product UI supports:
 - creating canonical products with a title and optional image;
 - linking and unlinking shop product URLs;
 - viewing per-shop prices, sizes, availability, scrape times, and errors;
-- viewing the lowest linked price and the union of sizes for a product;
+- viewing the lowest linked price and each shop's available sizes under the
+  shop in the offers table;
 - reviewing failed product offers at `/product-sources`, testing a corrected
   URL, and saving it without clearing existing scraped offer data.
 

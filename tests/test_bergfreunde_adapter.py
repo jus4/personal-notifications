@@ -147,6 +147,57 @@ def test_parse_maps_bergfreunde_product() -> None:
     }
 
 
+def test_parse_converts_uk_sizes_from_product_group_json_ld() -> None:
+    html = """
+    <script type="application/ld+json">
+      {
+        "@type": "ProductGroup",
+        "name": "Five Ten - Niad VCS - Kiipeilykengät",
+        "hasVariant": [
+          {
+            "@type": "Product",
+            "size": {
+              "@type": "SizeSpecification",
+              "name": "3",
+              "sizeSystem": "https://schema.org/WearableSizeSystemUK"
+            }
+          },
+          {
+            "@type": "Product",
+            "size": {
+              "@type": "SizeSpecification",
+              "name": "3,5",
+              "sizeSystem": "https://schema.org/WearableSizeSystemUK"
+            }
+          }
+        ]
+      }
+    </script>
+    <script type="application/ld+json">
+      {
+        "@type": "Product",
+        "sku": "301-0682",
+        "name": "Five Ten - Niad VCS - Kiipeilykengät"
+      }
+    </script>
+    <div id="details" data-sku="301-0682"></div>
+    <script>
+      window.oBfArticle['abc'] = {
+        "main": {"oxid": "abc", "price": 104.97},
+        "variants": {
+          "v1": {"oxid": "v1", "variants": {"size": "3"}},
+          "v2": {"oxid": "v2", "variants": {"size": "3,5"}}
+        }
+      };
+    </script>
+    """
+
+    product = bergfreunde.BergfreundeProductAdapter.parse(html, PRODUCT_URL)
+
+    assert product is not None
+    assert product.sizes == ["35.5", "36"]
+
+
 def test_fetch_uses_shared_curl_cffi_session(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

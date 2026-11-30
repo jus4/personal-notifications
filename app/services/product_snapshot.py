@@ -19,6 +19,7 @@ from app.schemas.product_snapshot import (
     ProductSourceSnapshot,
     SourceSnapshot,
 )
+from app.services.sizes import normalize_sizes
 
 logger = logging.getLogger(__name__)
 
@@ -217,7 +218,7 @@ def _source_snapshot(
         price=link.price,
         currency=link.currency,
         availability=link.availability,
-        sizes=list(link.sizes or []),
+        sizes=normalize_sizes(link.sizes or []),
         raw_data=link.raw_data,
         last_scraped_at=link.last_scraped_at,
         last_error=link.last_error,
@@ -529,7 +530,7 @@ def _apply_offer(
     link.price = offer.price
     link.currency = offer.currency
     link.availability = offer.availability
-    link.sizes = list(offer.sizes)
+    link.sizes = normalize_sizes(offer.sizes)
     link.raw_data = offer.raw_data
     link.last_scraped_at = offer.last_scraped_at
     link.last_error = offer.last_error

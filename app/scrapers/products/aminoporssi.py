@@ -13,6 +13,7 @@ from app.scrapers.base import (
 from app.scrapers.config import resolve_http_profile
 from app.scrapers.http import fetch_json, validate_url
 from app.scrapers.registry import register_product_adapter
+from app.services.sizes import normalize_sizes
 
 logger = logging.getLogger(__name__)
 
@@ -165,7 +166,7 @@ def _availability(
 
 
 def _sizes(options: list[Any]) -> list[str]:
-    sizes: set[str] = set()
+    sizes: list[str] = []
     for option in options:
         if not isinstance(option, dict):
             continue
@@ -178,20 +179,13 @@ def _sizes(options: list[Any]) -> list[str]:
         for value in values:
             size = _as_str(value)
             if size is not None:
-                sizes.add(size)
-    return sorted(sizes, key=_size_sort_key)
+                sizes.append(size)
+    return normalize_sizes(sizes, system="EU")
 
 
 def _is_size_option(name: str) -> bool:
     normalized = name.casefold()
     return "koko" in normalized or "size" in normalized
-
-
-def _size_sort_key(value: str) -> tuple[int, float, str]:
-    try:
-        return (0, float(value.replace(",", ".")), value)
-    except ValueError:
-        return (1, 0.0, value)
 
 
 def _options(options: list[Any]) -> list[dict[str, Any]]:

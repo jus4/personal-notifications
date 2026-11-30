@@ -87,6 +87,22 @@ def test_source_config_proxy_env_missing_raises(
         resolve_http_profile(source, SettingsStub(), html=True)
 
 
+def test_source_config_proxy_env_falls_back_to_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("SCRAPER_HTML_PROXY_URL", raising=False)
+    source = _source({"http": {"proxy_env": "SCRAPER_HTML_PROXY_URL"}})
+
+    profile = resolve_http_profile(
+        source,
+        SettingsStub(),
+        html=False,
+        allow_default_proxy=False,
+    )
+
+    assert profile.proxy_url == "http://html-proxy.test:8080"
+
+
 def test_httpx_html_profile_disables_impersonation() -> None:
     source = _source(
         {
@@ -138,4 +154,51 @@ def test_product_profile_uses_explicit_proxy_env(
         allow_default_proxy=False,
     )
 
+    assert profile.proxy_url == "http://product-proxy.test:9090"
+
+
+def test_json_profile_supports_explicit_curl_cffi(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PRODUCT_PROXY_URL", "http://product-proxy.test:9090")
+    source = _source(
+        {
+            "http": {
+                "client": "curl_cffi",
+                "impersonate": "chrome",
+                "proxy_env": "PRODUCT_PROXY_URL",
+                "timeout_seconds": 30,
+            }
+        }
+    )
+
+    profile = resolve_http_profile(
+        source,
+        SettingsStub(),
+        html=False,
+        allow_default_proxy=False,
+    )
+
+    assert profile.client == "curl_cffi"
+    assert profile.impersonate == "chrome"
+    assert profile.user_agent is None
+    assert profile.proxy_url == "http://product-proxy.test:9090"
+    assert profile.timeout_seconds == 30
+
+
+def test_json_profile_defaults_to_httpx_without_explicit_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PRODUCT_PROXY_URL", "http://product-proxy.test:9090")
+    source = _source({"http": {"proxy_env": "PRODUCT_PROXY_URL"}})
+
+    profile = resolve_http_profile(
+        source,
+        SettingsStub(),
+        html=False,
+        allow_default_proxy=False,
+    )
+
+    assert profile.client == "httpx"
+    assert profile.impersonate is None
     assert profile.proxy_url == "http://product-proxy.test:9090"

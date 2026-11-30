@@ -17,6 +17,7 @@ from app.models.common import utcnow
 from app.models.source import Source
 from app.scrapers.config import SourceScraperConfig
 from app.services.product_scrape import run_product_scrape
+from app.services.product_sizes import normalize_stored_product_sizes
 from app.services.product_snapshot import (
     export_product_snapshot,
     ingest_product_snapshot,
@@ -124,6 +125,27 @@ def build_parser() -> argparse.ArgumentParser:
         "--dry-run",
         action="store_true",
         help="Validate and plan the ingest, then roll back",
+    )
+
+    normalize_parser = product_subparsers.add_parser(
+        "normalize-sizes",
+        help="Normalize stored product offer sizes to EU format",
+    )
+    normalize_parser.add_argument(
+        "--source",
+        dest="source_slug",
+        help="Only normalize offers from this product source slug",
+    )
+    normalize_mode = normalize_parser.add_mutually_exclusive_group()
+    normalize_mode.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Report changes without writing them (default)",
+    )
+    normalize_mode.add_argument(
+        "--apply",
+        action="store_true",
+        help="Write the normalized sizes",
     )
 
     return parser
@@ -248,6 +270,38 @@ def _ingest_products(args: argparse.Namespace) -> int:
     return 0
 
 
+def _normalize_product_sizes(args: argparse.Namespace) -> int:
+    with Session(engine) as session:
+        try:
+            report = normalize_stored_product_sizes(
+                session,
+                source_slug=args.source_slug,
+                dry_run=not args.apply,
+            )
+        except Exception:
+            logger.exception("Product size normalization failed")
+            return 1
+
+    logger.info(
+        "Normalized product sizes%s: scanned=%s changed=%s unchanged=%s",
+        " (dry run)" if report.dry_run else "",
+        report.scanned,
+        report.changed,
+        report.unchanged,
+    )
+    for source_slug, count in sorted(report.changed_per_source.items()):
+        logger.info("Product size changes for %s: %s offers", source_slug, count)
+    for change in report.changes:
+        logger.info(
+            "Product source %s offer %s: %s -> %s",
+            change.source_slug,
+            change.link_id,
+            change.before,
+            change.after,
+        )
+    return 0
+
+
 async def _scrape_products(args: argparse.Namespace) -> int:
     with Session(engine) as session:
         try:
@@ -347,6 +401,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _export_products(args)
         if args.products_command == "ingest":
             return _ingest_products(args)
+        if args.products_command == "normalize-sizes":
+            return _normalize_product_sizes(args)
 
     parser.error("unknown command")
     return 2

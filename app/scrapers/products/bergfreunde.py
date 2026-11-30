@@ -18,6 +18,7 @@ from app.scrapers.base import (
 from app.scrapers.config import resolve_http_profile
 from app.scrapers.http import fetch_text, text_session, validate_url
 from app.scrapers.registry import register_product_adapter
+from app.services.sizes import SizeSystem, normalize_size, normalize_sizes
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +57,7 @@ class BergfreundeProductAdapter(ProductSourceAdapter):
     def parse(cls, html: str, url: str) -> ScrapedProduct | None:
         soup = BeautifulSoup(html, "html.parser")
         product_json = cls._product_json_ld(soup)
+        product_group = cls._product_group_json_ld(soup)
         article = cls._article_data(html)
         main = article.get("main")
         if not isinstance(main, dict):
@@ -101,7 +103,7 @@ class BergfreundeProductAdapter(ProductSourceAdapter):
             currency=DEFAULT_CURRENCY if price is not None else None,
             availability=_availability(stock),
             image_url=image_url,
-            sizes=_sizes(variants),
+            sizes=_sizes(variants, product_group),
             raw_data=raw_data,
         )
 
@@ -168,6 +170,13 @@ class BergfreundeProductAdapter(ProductSourceAdapter):
                 return payload
         return {}
 
+    @classmethod
+    def _product_group_json_ld(cls, soup: BeautifulSoup) -> dict[str, Any]:
+        for payload in cls._json_ld_payloads(soup):
+            if cls._has_type(payload, "ProductGroup"):
+                return payload
+        return {}
+
     @staticmethod
     def _json_ld_payloads(soup: BeautifulSoup) -> Iterator[Any]:
         for script in soup.select('script[type="application/ld+json"]'):
@@ -187,13 +196,17 @@ class BergfreundeProductAdapter(ProductSourceAdapter):
 
     @staticmethod
     def _is_product(payload: Any) -> bool:
+        return BergfreundeProductAdapter._has_type(payload, "Product")
+
+    @staticmethod
+    def _has_type(payload: Any, expected: str) -> bool:
         if not isinstance(payload, dict):
             return False
         types = payload.get("@type")
         if isinstance(types, str):
-            return types == "Product"
+            return types == expected
         if isinstance(types, list):
-            return "Product" in types
+            return expected in types
         return False
 
     @staticmethod
@@ -209,25 +222,65 @@ class BergfreundeProductAdapter(ProductSourceAdapter):
         return payload if isinstance(payload, dict) else {}
 
 
-def _sizes(variants: dict[str, Any]) -> list[str]:
-    sizes: set[str] = set()
-    for variant in variants.values():
+def _sizes(
+    variants: dict[str, Any],
+    product_group: dict[str, Any],
+) -> list[str]:
+    specs = _size_specs(product_group)
+    if specs:
+        sizes = [
+            size
+            for name, system in specs
+            for size in [normalize_size(name, system=system)]
+            if size is not None
+        ]
+        return normalize_sizes(sizes, system="EU")
+
+    sizes = [
+        size
+        for variant in variants.values()
+        if isinstance(variant, dict)
+        for attributes in [variant.get("variants")]
+        if isinstance(attributes, dict)
+        for size in [_as_str(attributes.get("size"))]
+        if size is not None
+    ]
+    return normalize_sizes(sizes, system="EU")
+
+
+def _size_specs(product_group: dict[str, Any]) -> list[tuple[str, SizeSystem]]:
+    variants = product_group.get("hasVariant")
+    if isinstance(variants, dict):
+        variants = [variants]
+    if not isinstance(variants, list):
+        return []
+
+    specs: list[tuple[str, SizeSystem]] = []
+    for variant in variants:
         if not isinstance(variant, dict):
             continue
-        attributes = variant.get("variants")
-        if not isinstance(attributes, dict):
-            continue
-        size = _as_str(attributes.get("size"))
-        if size is not None:
-            sizes.add(size)
-    return sorted(sizes, key=_size_sort_key)
+        size = variant.get("size")
+        if isinstance(size, dict):
+            name = _as_str(size.get("name"))
+            system = _size_system(size.get("sizeSystem"))
+        else:
+            name = _as_str(size)
+            system = "EU"
+        if name is not None:
+            specs.append((name, system))
+    return specs
 
 
-def _size_sort_key(value: str) -> tuple[int, float, str]:
-    try:
-        return (0, float(value.replace(",", ".")), value)
-    except ValueError:
-        return (1, 0.0, value)
+def _size_system(value: Any) -> SizeSystem:
+    text = _as_str(value)
+    if text is None:
+        return "EU"
+    normalized = text.casefold()
+    if "uk" in normalized:
+        return "UK"
+    if "us" in normalized:
+        return "US"
+    return "EU"
 
 
 def _variants(variants: dict[str, Any]) -> list[dict[str, Any]]:

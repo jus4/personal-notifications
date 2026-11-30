@@ -2,9 +2,10 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.models.common import utcnow
+from app.services.sizes import normalize_sizes
 
 SCHEMA_VERSION = 3
 
@@ -47,6 +48,15 @@ class ProductSourceSnapshot(BaseModel):
     raw_data: dict[str, Any] | None = None
     last_scraped_at: datetime | None = None
     last_error: str | None = None
+
+    @field_validator("sizes", mode="before")
+    @classmethod
+    def _normalize_sizes(cls, value: object) -> object:
+        if value is None:
+            return []
+        if not isinstance(value, list | tuple):
+            return value
+        return normalize_sizes(value)
 
 
 class ProductSnapshot(BaseModel):
