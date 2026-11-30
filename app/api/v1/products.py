@@ -1,0 +1,161 @@
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+
+from app.api.v1.schemas import (
+    CategoryRef,
+    ManufacturerRef,
+    ProductDetailResponse,
+    ProductListItem,
+    ProductListResponse,
+    ProductSourceItem,
+    ProductSourceShop,
+    ProductSourcesResponse,
+)
+from app.core.security import require_bearer_token
+from app.db.session import SessionDep
+from app.models.category import Category
+from app.models.manufacturer import Manufacturer
+from app.services.products import (
+    ProductCard,
+    ProductDetail,
+    ProductRepository,
+    ProductSourceView,
+)
+
+router = APIRouter(prefix="/products", tags=["api-products"])
+
+BearerAuth = Annotated[None, Depends(require_bearer_token)]
+
+
+@router.get("", response_model=ProductListResponse)
+def list_products(
+    session: SessionDep,
+    _: BearerAuth,
+    page: Annotated[int, Query(ge=1)] = 1,
+    per_page: Annotated[int, Query(ge=1, le=100)] = 24,
+    q: Annotated[str | None, Query(max_length=200)] = None,
+    category: Annotated[str | None, Query(max_length=255)] = None,
+    manufacturer: Annotated[str | None, Query(max_length=255)] = None,
+) -> ProductListResponse:
+    result = ProductRepository(session).list_products(
+        page=page,
+        per_page=per_page,
+        q=q.strip() if q else None,
+        category_slug=category,
+        manufacturer_slug=manufacturer,
+    )
+    return ProductListResponse(
+        items=[_list_item(card) for card in result.products],
+        total=result.total,
+        page=result.page,
+        per_page=result.per_page,
+        pages=result.pages,
+    )
+
+
+@router.get("/{product_id}", response_model=ProductDetailResponse)
+def get_product(
+    product_id: int,
+    session: SessionDep,
+    _: BearerAuth,
+) -> ProductDetailResponse:
+    detail = ProductRepository(session).get_product_detail(product_id)
+    if detail is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Product not found",
+        )
+    return _detail(detail)
+
+
+@router.get("/{product_id}/sources", response_model=ProductSourcesResponse)
+def list_product_sources(
+    product_id: int,
+    session: SessionDep,
+    _: BearerAuth,
+) -> ProductSourcesResponse:
+    repository = ProductRepository(session)
+    if repository.get_product(product_id) is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Product not found",
+        )
+
+    sources = repository.list_product_sources(product_id)
+    return ProductSourcesResponse(
+        items=[_source_item(source) for source in sources],
+        total=len(sources),
+    )
+
+
+def _manufacturer_ref(manufacturer: Manufacturer | None) -> ManufacturerRef | None:
+    if manufacturer is None or manufacturer.id is None:
+        return None
+    return ManufacturerRef(
+        id=manufacturer.id,
+        name=manufacturer.name,
+        slug=manufacturer.slug,
+    )
+
+
+def _category_ref(category: Category | None) -> CategoryRef | None:
+    if category is None or category.id is None:
+        return None
+    return CategoryRef(
+        id=category.id,
+        name=category.name,
+        slug=category.slug,
+    )
+
+
+def _list_item(card: ProductCard) -> ProductListItem:
+    return ProductListItem(
+        id=card.product.id or 0,
+        title=card.product.title,
+        image_url=card.image_url,
+        manufacturer=_manufacturer_ref(card.manufacturer),
+        category=_category_ref(card.category),
+        source_count=card.source_count,
+        lowest_price=card.lowest_price,
+        currency=card.currency,
+        last_scraped_at=card.last_scraped_at,
+    )
+
+
+def _detail(detail: ProductDetail) -> ProductDetailResponse:
+    return ProductDetailResponse(
+        id=detail.product.id or 0,
+        title=detail.product.title,
+        image_url=detail.image_url,
+        manufacturer=_manufacturer_ref(detail.manufacturer),
+        category=_category_ref(detail.category),
+        source_count=len(detail.sources),
+        lowest_price=detail.lowest_price,
+        currency=detail.currency,
+        last_scraped_at=detail.last_scraped_at,
+        sizes=detail.sizes,
+        sources=[_source_item(source) for source in detail.sources],
+        created_at=detail.product.created_at,
+        updated_at=detail.product.updated_at,
+    )
+
+
+def _source_item(source: ProductSourceView) -> ProductSourceItem:
+    return ProductSourceItem(
+        id=source.link.id or 0,
+        source=ProductSourceShop(
+            id=source.source.id or 0,
+            slug=source.source.slug,
+        ),
+        url=source.link.url,
+        external_id=source.link.external_id,
+        title=source.link.title,
+        image_url=source.link.image_url,
+        price=source.link.price,
+        currency=source.link.currency,
+        availability=source.link.availability,
+        sizes=source.link.sizes or [],
+        last_scraped_at=source.link.last_scraped_at,
+        last_error=source.link.last_error,
+    )

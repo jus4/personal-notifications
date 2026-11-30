@@ -22,6 +22,7 @@ Build with FastAPI, SQLModel and Alembic.
     - Tradeinn
     - Hardloop
 - Websocket support for admin user for showing notifications on new jobs. `scripts` folder includes a sample script for websocket client that can be used as a running service and send notifications via `dunst`
+- JWT-authenticated REST API (`/api/v1`) for an external frontend
 - Admin management for managing sources, products and webshop sources
 - Product source error management with URL testing and correction
 - Manufacturer and category tracking for products with separate lookup tables
@@ -70,10 +71,13 @@ uv run alembic upgrade head
 | `LOG_LEVEL` | `INFO` | Application log level (`DEBUG`, `INFO`, `WARNING`, ...) |
 | `SQL_ECHO` | `false` | Log SQL statements when enabled |
 | `DB_CONNECT_TIMEOUT_SECONDS` | `5` | PostgreSQL connect timeout used for the startup check |
-| `APP_PASSWORD` | empty | Login password; also used as the external API key |
+| `APP_PASSWORD` | empty | Login password; also used to obtain external API tokens and as the websocket API key |
 | `SESSION_SECRET` | `dev-insecure-change-me` | Secret used to sign session cookies |
 | `SESSION_COOKIE_NAME` | `notification_session` | Name of the session cookie |
 | `SESSION_MAX_AGE` | `2592000` | Session lifetime in seconds (30 days) |
+| `API_JWT_SECRET` | `dev-insecure-api-secret-change-me` | Secret used to sign external API JWTs; use at least 32 characters in production |
+| `API_TOKEN_TTL_SECONDS` | `3600` | External API token lifetime in seconds |
+| `CORS_ALLOWED_ORIGINS` | empty | Comma-separated browser origins allowed to call `/api/v1`; empty disables CORS |
 | `SCRAPER_USER_AGENT` | `notification-service/0.1` | `User-Agent` header used for JSON scrape requests |
 | `SCRAPER_IMPERSONATE` | `chrome` | Browser TLS fingerprint impersonated for HTML scrape requests; empty disables impersonation |
 | `SCRAPER_HTML_USER_AGENT` | empty | `User-Agent` used for plain HTML requests (falls back to `SCRAPER_USER_AGENT`) |
@@ -94,8 +98,8 @@ uv run alembic upgrade head
 | `SCRAPE_LOCK_RENEW_INTERVAL_SECONDS` | `TTL / 3` | How often to renew the Redis scrape lock |
 | `SCRAPE_LOCK_WAIT_TIMEOUT_SECONDS` | empty | Max seconds manual scrapes wait for the lock; empty waits indefinitely |
 
-`APP_PASSWORD` is required when `ENVIRONMENT=production`, and `SESSION_SECRET`
-must be changed from its development default.
+`APP_PASSWORD` is required when `ENVIRONMENT=production`. `SESSION_SECRET` and
+`API_JWT_SECRET` must be changed from their development defaults in production.
 
 Use `uv run` for all Python commands, or activate the project virtualenv first:
 
@@ -122,6 +126,59 @@ On startup the app checks the database connection and that `alembic_version`
 exists. If the database is unreachable or not migrated, startup aborts with an
 error log instead of serving requests. Application logs go to stderr and honor
 `LOG_LEVEL`.
+
+
+## External API
+
+The external frontend API is available under `/api/v1`. All endpoints except
+`POST /api/v1/auth/token` require a Bearer token. Tokens are JWTs signed with
+`API_JWT_SECRET` and expire after `API_TOKEN_TTL_SECONDS`.
+
+Request a token with the configured `APP_PASSWORD`:
+
+```bash
+TOKEN=$(curl -s -X POST http://localhost:8000/api/v1/auth/token \
+  -H 'Content-Type: application/json' \
+  -d '{"password":"<APP_PASSWORD>"}' | jq -r .access_token)
+```
+
+Use the token on subsequent requests:
+
+```bash
+curl -s http://localhost:8000/api/v1/products \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `POST` | `/api/v1/auth/token` | Exchange the app password for a JWT |
+| `GET` | `/api/v1/products` | Paginated product list |
+| `GET` | `/api/v1/products/{id}` | Product detail |
+| `GET` | `/api/v1/products/{id}/sources` | Shop offers linked to a product |
+| `GET` | `/api/v1/product-categories` | Product categories with product counts |
+
+`GET /api/v1/products` accepts `page`, `per_page` (1-100, default 24), `q`
+(title search), `category` (category slug), and `manufacturer` (manufacturer
+slug). The response contains `items`, `total`, `page`, `per_page`, and `pages`.
+Prices are serialized as decimal strings.
+
+`GET /api/v1/products/{id}` includes the product's linked shop offers inline
+under `sources`. Products without linked offers return `"sources": []`. The
+`GET /api/v1/products/{id}/sources` endpoint remains available when only the
+offers are needed.
+
+Invalid, missing, or expired tokens return `401`. The frontend should request a
+new token and retry the request.
+
+For a browser frontend on another origin, set `CORS_ALLOWED_ORIGINS` to a
+comma-separated allowlist such as:
+
+```bash
+CORS_ALLOWED_ORIGINS=http://localhost:5173,https://shop.example.com
+```
+
+Leave it empty to disable cross-origin requests. Do not use `*`; the API
+deliberately restricts CORS to explicitly configured origins.
 
 
 ## Manage sources

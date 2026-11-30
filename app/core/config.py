@@ -23,6 +23,9 @@ class Settings(BaseSettings):
     session_secret: str = "dev-insecure-change-me"
     session_cookie_name: str = "notification_session"
     session_max_age: int = 60 * 60 * 24 * 30
+    api_jwt_secret: str = "dev-insecure-api-secret-change-me"
+    api_token_ttl_seconds: int = 60 * 60
+    cors_allowed_origins: str = ""
     scrape_interval_seconds: int = 60 * 60 * 3
     scrape_active_start_hour: int = 6
     scrape_active_end_hour: int = 21
@@ -66,6 +69,8 @@ class Settings(BaseSettings):
             raise ValueError("PRODUCT_SCRAPE_INTERVAL_SECONDS must be >= 0")
         if self.notification_interval_seconds < 0:
             raise ValueError("NOTIFICATION_INTERVAL_SECONDS must be >= 0")
+        if self.api_token_ttl_seconds <= 0:
+            raise ValueError("API_TOKEN_TTL_SECONDS must be > 0")
         if self.db_connect_timeout_seconds <= 0:
             raise ValueError("DB_CONNECT_TIMEOUT_SECONDS must be > 0")
         if self.scrape_active_start_hour > self.scrape_active_end_hour:
@@ -96,6 +101,14 @@ class Settings(BaseSettings):
         return self.environment.lower() == "production"
 
     @property
+    def cors_origins(self) -> list[str]:
+        return [
+            origin.strip()
+            for origin in self.cors_allowed_origins.split(",")
+            if origin.strip()
+        ]
+
+    @property
     def normalized_database_url(self) -> str:
         url = self.database_url
         if url.startswith("postgres://"):
@@ -113,4 +126,6 @@ def get_settings() -> Settings:
             raise RuntimeError("APP_PASSWORD must be set in production")
         if settings.session_secret == "dev-insecure-change-me":
             raise RuntimeError("SESSION_SECRET must be changed in production")
+        if settings.api_jwt_secret == "dev-insecure-api-secret-change-me":
+            raise RuntimeError("API_JWT_SECRET must be changed in production")
     return settings
