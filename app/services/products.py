@@ -14,6 +14,7 @@ from app.models.product_source import ProductSource
 from app.models.source import Source
 from app.scrapers.base import ScrapedProduct
 from app.scrapers.http import validate_url
+from app.services.sizes import normalize_sizes
 
 
 @dataclass(slots=True)
@@ -57,6 +58,7 @@ class ProductPage:
 class ProductSourceView:
     link: ProductSource
     source: Source
+    sizes: list[str]
 
 
 @dataclass(slots=True)
@@ -204,14 +206,11 @@ class ProductRepository:
             return None
 
         sources = self.list_product_sources(product_id)
-        sizes = sorted(
-            {
-                size
-                for source in sources
-                for size in (source.link.sizes or [])
-                if isinstance(size, str) and size.strip()
-            },
-            key=_size_sort_key,
+        sizes = normalize_sizes(
+            size
+            for source in sources
+            for size in (source.link.sizes or [])
+            if isinstance(size, str) and size.strip()
         )
         prices = [
             source.link.price for source in sources if source.link.price is not None
@@ -249,7 +248,11 @@ class ProductRepository:
             .order_by(col(Source.slug), col(ProductSource.id))
         )
         return [
-            ProductSourceView(link=row[0], source=row[1])
+            ProductSourceView(
+                link=row[0],
+                source=row[1],
+                sizes=normalize_sizes(row[0].sizes or []),
+            )
             for row in self.session.exec(statement).all()
         ]
 
@@ -495,7 +498,7 @@ class ProductRepository:
         link.price = scraped.price
         link.currency = scraped.currency
         link.availability = scraped.availability
-        link.sizes = list(scraped.sizes)
+        link.sizes = normalize_sizes(scraped.sizes)
         link.raw_data = scraped.raw_data
         link.last_scraped_at = scraped_at
         link.last_error = None
@@ -519,10 +522,3 @@ def _clean_optional(value: str | None) -> str | None:
         return None
     cleaned = value.strip()
     return cleaned or None
-
-
-def _size_sort_key(value: str) -> tuple[int, float, str]:
-    try:
-        return (0, float(value.replace(",", ".")), value)
-    except ValueError:
-        return (1, 0.0, value)

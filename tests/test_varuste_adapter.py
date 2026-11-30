@@ -185,6 +185,32 @@ def test_parse_maps_varuste_product() -> None:
     }
 
 
+def test_parse_normalizes_eu_prefixed_sizes() -> None:
+    html = """
+    <h1 itemprop="name">Varuste product</h1>
+    <input name="_tuoteid" value="1">
+    <form id="lomake">
+      <div class="property_selection">
+        <div class="property_type_name"><strong>Koko</strong></div>
+        <div class="ddownlistitem" data-value="1">
+          <div id="property_name_1">EUR 36</div>
+        </div>
+        <div class="ddownlistitem" data-value="2">
+          <div id="property_name_2">EUR 36 2/3</div>
+        </div>
+        <div class="ddownlistitem" data-value="3">
+          <div id="property_name_3">UK 10 (EUR 45)</div>
+        </div>
+      </div>
+    </form>
+    """
+
+    product = varuste.VarusteProductAdapter.parse(html, PRODUCT_URL)
+
+    assert product is not None
+    assert product.sizes == ["36", "36.5", "45"]
+
+
 def test_parse_maps_out_of_stock_product() -> None:
     html = PRODUCT_HTML.replace(
         "https://schema.org/InStock",

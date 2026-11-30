@@ -56,6 +56,17 @@ def _default_proxy_url(settings: Settings, *, html: bool) -> str | None:
     return settings.scraper_proxy_url
 
 
+def _proxy_env_value(name: str, settings: Settings) -> str | None:
+    value = os.getenv(name)
+    if value:
+        return value
+
+    # pydantic-settings loads .env into Settings without exporting it to
+    # os.environ, so fall back to the matching settings field when possible.
+    fallback = getattr(settings, name.lower(), None)
+    return fallback if isinstance(fallback, str) and fallback else None
+
+
 def default_http_profile(
     settings: Settings,
     *,
@@ -98,7 +109,10 @@ def resolve_http_profile(
     config = SourceScraperConfig.model_validate(source.config)
     http = config.http
 
-    client = http.client if html else "httpx"
+    if html or "client" in http.model_fields_set:
+        client = http.client
+    else:
+        client = "httpx"
     impersonate = normalize_impersonate(
         http.impersonate
         if http.impersonate is not None
@@ -115,7 +129,7 @@ def resolve_http_profile(
         user_agent = _default_user_agent(settings, html=html)
 
     if http.proxy_env:
-        proxy_url = os.getenv(http.proxy_env)
+        proxy_url = _proxy_env_value(http.proxy_env, settings)
         if not proxy_url:
             raise ValueError(
                 f"Proxy environment variable {http.proxy_env!r} is not set "

@@ -155,7 +155,7 @@ def _source_item(source: ProductSourceView) -> ProductSourceItem:
         price=source.link.price,
         currency=source.link.currency,
         availability=source.link.availability,
-        sizes=source.link.sizes or [],
+        sizes=source.sizes,
         last_scraped_at=source.link.last_scraped_at,
         last_error=source.link.last_error,
     )

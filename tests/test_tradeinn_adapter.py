@@ -200,7 +200,7 @@ def test_parse_maps_tradeinn_product() -> None:
     assert product.currency == "EUR"
     assert product.availability == "in_stock"
     assert product.image_url == PRODUCT_IMAGE
-    assert product.sizes == ["EU 36", "EU 36 1/2", "EU 37 1/2", "EU 38"]
+    assert product.sizes == ["36", "36.5", "37.5", "38"]
     assert product.raw_data == {
         "link": PRODUCT_URL,
         "currency": "EUR",

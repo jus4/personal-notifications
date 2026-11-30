@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
@@ -122,6 +123,30 @@ def html_session(
         session_headers = {**HTML_HEADERS, **(headers or {})}
         if profile.user_agent:
             session_headers["User-Agent"] = profile.user_agent
+
+    return AsyncSession(
+        impersonate=profile.impersonate,
+        timeout=profile.timeout_seconds,
+        headers=session_headers,
+        proxies=_build_proxies(profile.proxy_url),
+        http_version=profile.http_version,
+    )
+
+
+def json_session(
+    *,
+    headers: dict[str, str] | None = None,
+    profile: ResolvedHttpProfile | None = None,
+) -> AsyncSession:
+    if profile is None:
+        profile = default_http_profile(get_settings(), html=False)
+    if profile.client != "curl_cffi":
+        raise ValueError("json_session requires the curl_cffi client")
+
+    session_headers = {**DEFAULT_HEADERS}
+    if profile.user_agent:
+        session_headers["User-Agent"] = profile.user_agent
+    session_headers.update(headers or {})
 
     return AsyncSession(
         impersonate=profile.impersonate,
@@ -261,9 +286,22 @@ async def fetch_json(
     attempts: int = DEFAULT_ATTEMPTS,
     profile: ResolvedHttpProfile | None = None,
 ) -> Any:
-    response = await _fetch(url, headers=headers, attempts=attempts, profile=profile)
+    if profile is None:
+        profile = default_http_profile(get_settings(), html=False)
+
+    if profile.client == "curl_cffi":
+        async with json_session(headers=headers, profile=profile) as client_session:
+            response = await _fetch_html(client_session, url, attempts=attempts)
+    else:
+        response = await _fetch(
+            url,
+            headers=headers,
+            attempts=attempts,
+            profile=profile,
+        )
+
     try:
-        return response.json()
+        return json.loads(response.text)
     except ValueError:
         logger.warning("Response from %s was not valid JSON", url)
         raise

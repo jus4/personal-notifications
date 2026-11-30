@@ -83,6 +83,38 @@ def test_create_product_link_and_unlink(
     assert session.exec(select(Product)).all() != []
 
 
+def test_product_detail_shows_sizes_under_each_shop(
+    authenticated_client: TestClient,
+    session: Session,
+) -> None:
+    shop = _shop(session)
+    repository = ProductRepository(session)
+    product = repository.create_product(title="La Sportiva Solution")
+    link = repository.add_product_source(
+        product_id=product.id or 0,
+        source_id=shop.id or 0,
+        url="https://example.test/solution",
+    )
+    repository.update_scraped_source(
+        link,
+        ScrapedProduct(
+            external_id="1",
+            title="Solution",
+            sizes=["40", "41"],
+        ),
+        scraped_at=link.created_at,
+    )
+    session.commit()
+
+    response = authenticated_client.get(f"/products/{product.id}")
+
+    assert response.status_code == 200
+    assert "Available sizes" not in response.text
+    assert '<div class="whitespace-nowrap">bergfreunde</div>' in response.text
+    assert "40" in response.text
+    assert "41" in response.text
+
+
 def test_duplicate_product_source_returns_error(
     authenticated_client: TestClient,
     session: Session,

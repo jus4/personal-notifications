@@ -17,6 +17,7 @@ from app.scrapers.base import (
 from app.scrapers.config import resolve_http_profile
 from app.scrapers.http import fetch_text, text_session, validate_url
 from app.scrapers.registry import register_product_adapter
+from app.services.sizes import normalize_sizes
 
 logger = logging.getLogger(__name__)
 
@@ -260,20 +261,13 @@ def _availability(
 
 
 def _sizes(variations: list[dict[str, Any]]) -> list[str]:
-    sizes = {
+    sizes = [
         size
         for item in variations
         for size in [_as_str(item["variation"].get("name"))]
         if size is not None
-    }
-    return sorted(sizes, key=_size_sort_key)
-
-
-def _size_sort_key(value: str) -> tuple[int, float, str]:
-    try:
-        return (0, float(value.replace(",", ".")), value)
-    except ValueError:
-        return (1, 0.0, value)
+    ]
+    return normalize_sizes(sizes, system="EU")
 
 
 def _image(

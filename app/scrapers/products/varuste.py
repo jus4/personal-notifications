@@ -16,6 +16,7 @@ from app.scrapers.base import (
 from app.scrapers.config import resolve_http_profile
 from app.scrapers.http import fetch_text, text_session, validate_url
 from app.scrapers.registry import register_product_adapter
+from app.services.sizes import normalize_sizes
 
 logger = logging.getLogger(__name__)
 
@@ -221,20 +222,13 @@ def _properties(
                 sizes.add(size)
                 variants.append({"size": size, "property_value_id": value})
 
-    sorted_sizes = sorted(sizes, key=_size_sort_key)
+    sorted_sizes = normalize_sizes(sizes, system="EU")
     return color, color_id, sorted_sizes, variants
 
 
 def _image_alt(container: Any) -> str | None:
     image = container.select_one("img")
     return _as_str(image.get("alt")) if image is not None else None
-
-
-def _size_sort_key(value: str) -> tuple[int, float, str]:
-    try:
-        return (0, float(value.replace(",", ".")), value)
-    except ValueError:
-        return (1, 0.0, value)
 
 
 def _to_decimal(value: Any) -> Decimal | None:

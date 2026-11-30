@@ -287,3 +287,75 @@ def test_products_export_and_ingest(
         assert product.manufacturer_id == manufacturer.id
         assert product.category_id == category.id
         assert link.price == Decimal("99.90")
+
+
+def test_products_normalize_sizes_dry_run_and_apply(
+    monkeypatch: Any,
+    engine: Engine,
+) -> None:
+    monkeypatch.setattr(cli, "engine", engine)
+
+    with Session(engine) as session:
+        bergfreunde = Source(
+            slug="bergfreunde",
+            kind="products",
+            adapter="bergfreunde_html",
+            enabled=True,
+        )
+        tradeinn = Source(
+            slug="tradeinn",
+            kind="products",
+            adapter="tradeinn_html",
+            enabled=True,
+        )
+        session.add(bergfreunde)
+        session.add(tradeinn)
+        session.commit()
+        session.refresh(bergfreunde)
+        session.refresh(tradeinn)
+        bergfreunde_id = bergfreunde.id or 0
+        tradeinn_id = tradeinn.id or 0
+
+        product = Product(title="La Sportiva Solution")
+        session.add(product)
+        session.commit()
+        session.refresh(product)
+        product_id = product.id or 0
+
+        session.add(
+            ProductSource(
+                product_id=product_id,
+                source_id=bergfreunde_id,
+                url="https://www.bergfreunde.fi/solution/",
+                sizes=["3", "3,5"],
+            )
+        )
+        session.add(
+            ProductSource(
+                product_id=product_id,
+                source_id=tradeinn_id,
+                url="https://www.tradeinn.com/trekkinn/fi/solution/1/",
+                sizes=["EU 36", "EU 36 1/2", "EU 37 1/3"],
+            )
+        )
+        session.commit()
+
+    assert cli.main(["products", "normalize-sizes", "--dry-run"]) == 0
+
+    with Session(engine) as session:
+        sizes = {
+            link.source_id: link.sizes
+            for link in session.exec(select(ProductSource)).all()
+        }
+        assert sizes[bergfreunde_id] == ["3", "3,5"]
+        assert sizes[tradeinn_id] == ["EU 36", "EU 36 1/2", "EU 37 1/3"]
+
+    assert cli.main(["products", "normalize-sizes", "--apply"]) == 0
+
+    with Session(engine) as session:
+        sizes = {
+            link.source_id: link.sizes
+            for link in session.exec(select(ProductSource)).all()
+        }
+        assert sizes[bergfreunde_id] == ["35.5", "36"]
+        assert sizes[tradeinn_id] == ["36", "36.5", "37.5"]

@@ -180,6 +180,27 @@ def test_parse_maps_out_of_stock_product() -> None:
     assert product.sizes == []
 
 
+def test_parse_normalizes_eu_sizes_with_uk_parentheses() -> None:
+    product = aminoporssi.AminoporssiProductAdapter.parse(
+        {
+            "id": 5,
+            "title": "Tenaya Indalo",
+            "available": True,
+            "options": [
+                {
+                    "name": "Koko",
+                    "values": ["38 (UK5)", "38 2/3 (UK5.5)", "39 1/3 (UK6)"],
+                }
+            ],
+            "variants": [],
+        },
+        PRODUCT_URL,
+    )
+
+    assert product is not None
+    assert product.sizes == ["38", "38.5", "39.5"]
+
+
 def test_parse_ignores_default_title_option_as_size() -> None:
     product = aminoporssi.AminoporssiProductAdapter.parse(
         {
