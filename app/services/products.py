@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import func
+from sqlalchemy import case, func
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, or_, select
 
@@ -109,7 +109,18 @@ class ProductRepository:
             select(
                 Product,
                 func.count(col(ProductSource.id)),
-                func.min(col(ProductSource.price)),
+                func.min(
+                    case(
+                        (
+                            or_(
+                                col(ProductSource.availability).is_(None),
+                                col(ProductSource.availability) != "out_of_stock",
+                            ),
+                            col(ProductSource.price),
+                        ),
+                        else_=None,
+                    )
+                ),
                 func.max(col(ProductSource.currency)),
                 func.max(col(ProductSource.last_scraped_at)),
                 func.max(col(ProductSource.image_url)),
@@ -213,7 +224,10 @@ class ProductRepository:
             if isinstance(size, str) and size.strip()
         )
         prices = [
-            source.link.price for source in sources if source.link.price is not None
+            source.link.price
+            for source in sources
+            if source.link.price is not None
+            and source.link.availability != "out_of_stock"
         ]
         scraped_times = [
             source.link.last_scraped_at

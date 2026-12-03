@@ -161,6 +161,87 @@ def test_list_products_aggregates_offers(session: Session) -> None:
     assert page.products[0].currency == "EUR"
 
 
+def test_lowest_price_ignores_out_of_stock_sources(session: Session) -> None:
+    repository = ProductRepository(session)
+    product = repository.create_product(title="Scarpa Drago")
+    in_stock_shop = _shop(session)
+    out_of_stock_shop = _shop(session, "hardloop")
+
+    in_stock_link = repository.add_product_source(
+        product_id=product.id or 0,
+        source_id=in_stock_shop.id or 0,
+        url="https://example.test/drago-in-stock",
+    )
+    out_of_stock_link = repository.add_product_source(
+        product_id=product.id or 0,
+        source_id=out_of_stock_shop.id or 0,
+        url="https://example.test/drago-out-of-stock",
+    )
+    scraped_at = datetime(2026, 11, 12, 8, 0, tzinfo=UTC)
+    repository.update_scraped_source(
+        in_stock_link,
+        ScrapedProduct(
+            external_id="in-stock",
+            title="Scarpa Drago",
+            price=Decimal("131.21"),
+            currency="EUR",
+            availability="in_stock",
+        ),
+        scraped_at=scraped_at,
+    )
+    repository.update_scraped_source(
+        out_of_stock_link,
+        ScrapedProduct(
+            external_id="out-of-stock",
+            title="Scarpa Drago",
+            price=Decimal("41.03"),
+            currency="EUR",
+            availability="out_of_stock",
+        ),
+        scraped_at=scraped_at,
+    )
+    session.commit()
+
+    page = repository.list_products()
+    detail = repository.get_product_detail(product.id or 0)
+
+    assert page.products[0].lowest_price == Decimal("131.21")
+    assert detail is not None
+    assert detail.lowest_price == Decimal("131.21")
+
+
+def test_lowest_price_is_none_when_all_sources_are_out_of_stock(
+    session: Session,
+) -> None:
+    repository = ProductRepository(session)
+    product = repository.create_product(title="Scarpa Drago")
+    shop = _shop(session)
+    link = repository.add_product_source(
+        product_id=product.id or 0,
+        source_id=shop.id or 0,
+        url="https://example.test/drago",
+    )
+    repository.update_scraped_source(
+        link,
+        ScrapedProduct(
+            external_id="out-of-stock",
+            title="Scarpa Drago",
+            price=Decimal("41.03"),
+            currency="EUR",
+            availability="out_of_stock",
+        ),
+        scraped_at=datetime(2026, 11, 12, 8, 0, tzinfo=UTC),
+    )
+    session.commit()
+
+    page = repository.list_products()
+    detail = repository.get_product_detail(product.id or 0)
+
+    assert page.products[0].lowest_price is None
+    assert detail is not None
+    assert detail.lowest_price is None
+
+
 def test_remove_product_source(session: Session) -> None:
     repository = ProductRepository(session)
     product = repository.create_product(title="La Sportiva Solution")
