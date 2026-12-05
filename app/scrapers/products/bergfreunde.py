@@ -24,6 +24,9 @@ logger = logging.getLogger(__name__)
 
 ARTICLE_RE = re.compile(r"window\.oBfArticle\['[^']+'\]\s*=\s*(\{.*?\});", re.DOTALL)
 DEFAULT_CURRENCY = "EUR"
+DOM_SIZE_SELECTOR = "#js-varlist-size"
+DOM_UNAVAILABLE_CLASS = "js-currently-not-available"
+OUT_OF_STOCK_VALUES = frozenset({"outofstock", "soldout", "discontinued"})
 
 
 @register_product_adapter
@@ -103,7 +106,7 @@ class BergfreundeProductAdapter(ProductSourceAdapter):
             currency=DEFAULT_CURRENCY if price is not None else None,
             availability=_availability(stock),
             image_url=image_url,
-            sizes=_sizes(variants, product_group),
+            sizes=_sizes(soup, variants, product_group),
             raw_data=raw_data,
         )
 
@@ -223,39 +226,47 @@ class BergfreundeProductAdapter(ProductSourceAdapter):
 
 
 def _sizes(
+    soup: BeautifulSoup,
     variants: dict[str, Any],
     product_group: dict[str, Any],
 ) -> list[str]:
+    dom_available, dom_unavailable = _dom_size_info(soup)
+
     specs = _size_specs(product_group)
     if specs:
         sizes = [
             size
-            for name, system in specs
+            for name, system, unavailable in specs
+            if not unavailable
             for size in [normalize_size(name, system=system)]
             if size is not None
         ]
-        return normalize_sizes(sizes, system="EU")
+        return _without_dom_unavailable(
+            normalize_sizes(sizes, system="EU"),
+            dom_unavailable,
+        )
 
-    sizes = [
-        size
-        for variant in variants.values()
-        if isinstance(variant, dict)
-        for attributes in [variant.get("variants")]
-        if isinstance(attributes, dict)
-        for size in [_as_str(attributes.get("size"))]
-        if size is not None
-    ]
-    return normalize_sizes(sizes, system="EU")
+    variant_entries = _variant_size_entries(variants)
+    if variant_entries:
+        sizes = [size for size, unavailable in variant_entries if not unavailable]
+        return _without_dom_unavailable(
+            normalize_sizes(sizes, system="EU"),
+            dom_unavailable,
+        )
+
+    return dom_available
 
 
-def _size_specs(product_group: dict[str, Any]) -> list[tuple[str, SizeSystem]]:
+def _size_specs(
+    product_group: dict[str, Any],
+) -> list[tuple[str, SizeSystem, bool]]:
     variants = product_group.get("hasVariant")
     if isinstance(variants, dict):
         variants = [variants]
     if not isinstance(variants, list):
         return []
 
-    specs: list[tuple[str, SizeSystem]] = []
+    specs: list[tuple[str, SizeSystem, bool]] = []
     for variant in variants:
         if not isinstance(variant, dict):
             continue
@@ -267,8 +278,136 @@ def _size_specs(product_group: dict[str, Any]) -> list[tuple[str, SizeSystem]]:
             name = _as_str(size)
             system = "EU"
         if name is not None:
-            specs.append((name, system))
+            specs.append((name, system, _offers_out_of_stock(variant)))
     return specs
+
+
+def _variant_size_entries(
+    variants: dict[str, Any],
+) -> list[tuple[str, bool]]:
+    entries: list[tuple[str, bool]] = []
+    for variant in variants.values():
+        if not isinstance(variant, dict):
+            continue
+        attributes = variant.get("variants")
+        if not isinstance(attributes, dict):
+            continue
+        size = _as_str(attributes.get("size"))
+        if size is None:
+            continue
+        unavailable = _availability(variant.get("stockStatus")) == "out_of_stock"
+        entries.append((size, unavailable))
+    return entries
+
+
+def _offers_out_of_stock(variant: dict[str, Any]) -> bool:
+    offers = variant.get("offers")
+    if isinstance(offers, dict):
+        offers = [offers]
+    if not isinstance(offers, list):
+        return False
+
+    statuses = [
+        token
+        for offer in offers
+        if isinstance(offer, dict)
+        for token in [_availability_token(offer.get("availability"))]
+        if token is not None
+    ]
+    return bool(statuses) and all(status in OUT_OF_STOCK_VALUES for status in statuses)
+
+
+def _availability_token(value: Any) -> str | None:
+    text = _as_str(value)
+    if text is None:
+        return None
+    return text.rsplit("/", 1)[-1].casefold()
+
+
+def _dom_size_info(soup: BeautifulSoup) -> tuple[list[str], set[str]]:
+    """Return DOM sizes: (available, explicitly unavailable)."""
+    container = soup.select_one(DOM_SIZE_SELECTOR)
+    if container is None:
+        return [], set()
+
+    system = _dom_size_system(container)
+    entries = _dom_size_entries(container)
+    all_sizes = normalize_sizes(
+        (size for size, _ in entries),
+        system=system,
+    )
+    unavailable = {
+        normalized
+        for size, is_unavailable in entries
+        if is_unavailable
+        for normalized in [normalize_size(size, system=system)]
+        if normalized is not None
+    }
+    available = [size for size in all_sizes if size not in unavailable]
+    return available, unavailable
+
+
+def _dom_size_entries(container: Any) -> list[tuple[str, bool]]:
+    entries: list[tuple[str, bool]] = []
+    for item in container.select("li[data-varsel]"):
+        size = _as_str(item.get("data-varsel"))
+        if size is None:
+            anchor = item.select_one("a[data-variant]")
+            size = _as_str(anchor.get("data-variant") if anchor is not None else None)
+        if size is None:
+            continue
+        entries.append((size, _dom_size_unavailable(item, container)))
+
+    if entries:
+        return entries
+
+    for anchor in container.select("a[data-variant]"):
+        size = _as_str(anchor.get("data-variant"))
+        if size is not None:
+            entries.append((size, _dom_size_unavailable(anchor, container)))
+    return entries
+
+
+def _dom_size_unavailable(element: Any, container: Any) -> bool:
+    node = element
+    while node is not None:
+        if _is_unavailable_marker(node):
+            return True
+        if node is container:
+            break
+        node = node.parent
+
+    marker = element.select_one(f".{DOM_UNAVAILABLE_CLASS}")
+    return marker is not None
+
+
+def _is_unavailable_marker(node: Any) -> bool:
+    if not hasattr(node, "get"):
+        return False
+    classes = node.get("class") or []
+    if isinstance(classes, str):
+        classes = classes.split()
+    if DOM_UNAVAILABLE_CLASS in classes:
+        return True
+    if node.get("aria-disabled") in {"true", "True"}:
+        return True
+    return bool(node.has_attr("disabled"))
+
+
+def _dom_size_system(container: Any) -> SizeSystem:
+    spec = container.select_one(".size-spec")
+    if spec is None:
+        return "EU"
+    return _size_system(spec.get_text(" ", strip=True))
+
+
+def _without_dom_unavailable(
+    sizes: list[str],
+    unavailable: set[str],
+) -> list[str]:
+    if not unavailable:
+        return sizes
+    return [size for size in sizes if size not in unavailable]
 
 
 def _size_system(value: Any) -> SizeSystem:
