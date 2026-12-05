@@ -106,7 +106,7 @@ def test_parse_maps_bergfreunde_product() -> None:
     assert product.currency == "EUR"
     assert product.availability == "in_stock"
     assert product.image_url == "https://www.bfgcdn.com/example-600.jpg"
-    assert product.sizes == ["34", "35"]
+    assert product.sizes == ["34"]
     assert product.raw_data == {
         "link": PRODUCT_URL,
         "currency": "EUR",
@@ -196,6 +196,113 @@ def test_parse_converts_uk_sizes_from_product_group_json_ld() -> None:
 
     assert product is not None
     assert product.sizes == ["35.5", "36"]
+
+
+def test_parse_skips_out_of_stock_sizes_from_product_group_json_ld() -> None:
+    html = """
+    <script type="application/ld+json">
+      {
+        "@type": "ProductGroup",
+        "name": "Filtered sizes",
+        "hasVariant": [
+          {
+            "@type": "Product",
+            "size": {"@type": "SizeSpecification", "name": "40"},
+            "offers": {"@type": "Offer", "availability": "https://schema.org/InStock"}
+          },
+          {
+            "@type": "Product",
+            "size": {"@type": "SizeSpecification", "name": "41"},
+            "offers": {"@type": "Offer", "availability": "https://schema.org/OutOfStock"}
+          },
+          {
+            "@type": "Product",
+            "size": {"@type": "SizeSpecification", "name": "42"},
+            "offers": [{"@type": "Offer", "availability": "InStock"}]
+          },
+          {
+            "@type": "Product",
+            "size": {"@type": "SizeSpecification", "name": "43"},
+            "offers": {"@type": "Offer", "availability": "https://schema.org/SoldOut"}
+          }
+        ]
+      }
+    </script>
+    <script type="application/ld+json">
+      {"@type": "Product", "sku": "sku-1", "name": "Filtered sizes"}
+    </script>
+    """
+
+    product = bergfreunde.BergfreundeProductAdapter.parse(html, PRODUCT_URL)
+
+    assert product is not None
+    assert product.sizes == ["40", "42"]
+
+
+def test_parse_drops_dom_marked_unavailable_sizes_from_json() -> None:
+    html = """
+    <script type="application/ld+json">
+      {
+        "@type": "ProductGroup",
+        "name": "Dom filtered",
+        "hasVariant": [
+          {"@type": "Product", "size": {"@type": "SizeSpecification", "name": "40"}},
+          {"@type": "Product", "size": {"@type": "SizeSpecification", "name": "41"}}
+        ]
+      }
+    </script>
+    <script type="application/ld+json">
+      {"@type": "Product", "sku": "sku-1", "name": "Dom filtered"}
+    </script>
+    <ul id="js-varlist-size">
+      <li data-varsel="40"><a data-variant="40"><span class="size-spec">EU</span>40</a></li>
+      <li data-varsel="41" class="group js-currently-not-available">
+        <a data-variant="41"><span class="size-spec">EU</span>41<span data-js-mail-me-icon></span></a>
+      </li>
+    </ul>
+    """
+
+    product = bergfreunde.BergfreundeProductAdapter.parse(html, PRODUCT_URL)
+
+    assert product is not None
+    assert product.sizes == ["40"]
+
+
+def test_parse_falls_back_to_dom_size_selector_without_json() -> None:
+    html = """
+    <script type="application/ld+json">
+      {"@type": "Product", "sku": "sku-1", "name": "Dom sizes"}
+    </script>
+    <ul id="js-varlist-size">
+      <li data-varsel="40"><a data-variant="40"><span class="size-spec">EU</span>40<span data-js-mail-me-icon></span></a></li>
+      <li data-varsel="41" class="group js-currently-not-available">
+        <a data-variant="41"><span class="size-spec">EU</span>41<span data-js-mail-me-icon></span></a>
+      </li>
+      <li data-varsel="42"><a data-variant="42"><span class="size-spec">EU</span>42</a></li>
+    </ul>
+    """
+
+    product = bergfreunde.BergfreundeProductAdapter.parse(html, PRODUCT_URL)
+
+    assert product is not None
+    assert product.sizes == ["40", "42"]
+
+
+def test_parse_dom_fallback_keeps_sizes_without_unavailable_markers() -> None:
+    html = """
+    <script type="application/ld+json">
+      {"@type": "Product", "sku": "sku-1", "name": "Dom sizes"}
+    </script>
+    <ul id="js-varlist-size">
+      <li data-varsel="40"><a data-variant="40"><span class="size-spec">EU</span>40<span data-js-mail-me-icon></span></a></li>
+      <li data-varsel="41"><a data-variant="41"><span class="size-spec">EU</span>41<span data-js-mail-me-icon></span></a></li>
+    </ul>
+    """
+
+    product = bergfreunde.BergfreundeProductAdapter.parse(html, PRODUCT_URL)
+
+    assert product is not None
+    assert product.sizes == ["40", "41"]
 
 
 def test_fetch_uses_shared_curl_cffi_session(
