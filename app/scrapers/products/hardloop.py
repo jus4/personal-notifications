@@ -13,11 +13,13 @@ from app.scrapers.base import (
     ProductAvailability,
     ProductSourceAdapter,
     ScrapedProduct,
+    ScrapedVariant,
+    summarize_variants,
 )
 from app.scrapers.config import resolve_http_profile
 from app.scrapers.http import fetch_text, text_session, validate_url
 from app.scrapers.registry import register_product_adapter
-from app.services.sizes import normalize_sizes
+from app.services.sizes import normalize_size, normalize_sizes
 
 logger = logging.getLogger(__name__)
 
@@ -78,7 +80,8 @@ class HardloopProductAdapter(ProductSourceAdapter):
             return None
 
         variations = _variations(color_refs)
-        price = _lowest_price(variations)
+        scraped_variants = _scraped_variants(variations)
+        price, price_max = summarize_variants(scraped_variants)
         list_price = _first_old_price(variations)
         currency = DEFAULT_CURRENCY if price is not None else None
 
@@ -87,10 +90,12 @@ class HardloopProductAdapter(ProductSourceAdapter):
             title=title,
             url=url,
             price=price,
+            price_max=price_max,
             currency=currency,
             availability=_availability(variations),
             image_url=_image(color_refs, soup, url),
             sizes=_sizes(variations),
+            variants=scraped_variants,
             raw_data=cls._raw_data(
                 url=url,
                 product=product,
@@ -214,14 +219,30 @@ def _variant_old_price(item: dict[str, Any]) -> Decimal | None:
     return _to_decimal(_prices(item["variation"]).get("old_price"))
 
 
-def _lowest_price(variations: list[dict[str, Any]]) -> Decimal | None:
-    prices = [
-        price
-        for item in variations
-        for price in [_variant_price(item)]
-        if price is not None
-    ]
-    return min(prices) if prices else None
+def _scraped_variants(
+    variations: list[dict[str, Any]],
+) -> list[ScrapedVariant]:
+    result: list[ScrapedVariant] = []
+    for item in variations:
+        variation = item["variation"]
+        size = _as_str(variation.get("name"))
+        if size is None:
+            continue
+        old_price = _variant_old_price(item)
+        result.append(
+            ScrapedVariant(
+                size=normalize_size(size, system="EU") or size,
+                price=_variant_price(item),
+                currency=DEFAULT_CURRENCY,
+                availability=(
+                    "in_stock" if _variant_available(variation) else "out_of_stock"
+                ),
+                list_price=old_price
+                if old_price is not None and old_price > 0
+                else None,
+            )
+        )
+    return result
 
 
 def _first_old_price(variations: list[dict[str, Any]]) -> Decimal | None:

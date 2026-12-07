@@ -103,10 +103,15 @@ def test_parse_maps_bergfreunde_product() -> None:
     assert product.title == "La Sportiva - Solution - Kiipeilykengät"
     assert product.url == PRODUCT_URL
     assert product.price == Decimal("131.96")
+    assert product.price_max == Decimal("131.96")
     assert product.currency == "EUR"
     assert product.availability == "in_stock"
     assert product.image_url == "https://www.bfgcdn.com/example-600.jpg"
     assert product.sizes == ["34"]
+    assert [(variant.size, variant.price) for variant in product.variants] == [
+        ("34", Decimal("131.96")),
+        ("35", Decimal("131.96")),
+    ]
     assert product.raw_data == {
         "link": PRODUCT_URL,
         "currency": "EUR",
@@ -145,6 +150,31 @@ def test_parse_maps_bergfreunde_product() -> None:
         "stock_quantity": 0,
         "rating": {"value": "4.7", "count": "267"},
     }
+
+
+def test_parse_uses_in_stock_variant_prices_over_main_price() -> None:
+    html = """
+    <script type="application/ld+json">
+      {"@type": "Product", "sku": "sku-1", "name": "Price range"}
+    </script>
+    <script>
+      window.oBfArticle['abc'] = {
+        "main": {"oxid": "abc", "price": 100.00},
+        "variants": {
+          "v1": {"oxid": "v1", "price": 120.00, "variants": {"size": "40"},
+                 "stockStatus": {"isBuyable": true}},
+          "v2": {"oxid": "v2", "price": 90.00, "variants": {"size": "41"},
+                 "stockStatus": {"isBuyable": false}}
+        }
+      };
+    </script>
+    """
+
+    product = bergfreunde.BergfreundeProductAdapter.parse(html, PRODUCT_URL)
+
+    assert product is not None
+    assert product.price == Decimal("120.00")
+    assert product.price_max == Decimal("120.00")
 
 
 def test_parse_converts_uk_sizes_from_product_group_json_ld() -> None:

@@ -75,6 +75,7 @@ class VarusteProductAdapter(ProductSourceAdapter):
             title=title,
             url=url,
             price=price,
+            price_max=price,
             currency=currency,
             availability=_availability(soup),
             image_url=_image(soup, url),

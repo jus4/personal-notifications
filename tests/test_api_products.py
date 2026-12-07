@@ -9,7 +9,7 @@ from app.models.category import Category
 from app.models.manufacturer import Manufacturer
 from app.models.product import Product
 from app.models.source import Source
-from app.scrapers.base import ScrapedProduct
+from app.scrapers.base import ScrapedProduct, ScrapedVariant
 from app.services.products import ProductRepository
 
 
@@ -41,6 +41,8 @@ def _seed_product(
     manufacturer: Manufacturer | None = None,
     category: Category | None = None,
     price: Decimal | None = None,
+    price_max: Decimal | None = None,
+    variants: list[ScrapedVariant] | None = None,
 ) -> Product:
     repository = ProductRepository(session)
     product = repository.create_product(
@@ -60,9 +62,11 @@ def _seed_product(
                 external_id=f"external-{url_slug}",
                 title=title,
                 price=price,
+                price_max=price_max,
                 currency="EUR",
                 availability="in_stock",
                 sizes=["40", "41"],
+                variants=variants or [],
             ),
             scraped_at=link.created_at,
         )
@@ -114,7 +118,8 @@ def test_list_products_returns_paginated_summary(
         "slug": "climbing-shoes",
     }
     assert item["source_count"] == 1
-    assert item["lowest_price"] == "99.90"
+    assert item["price_min"] == "99.90"
+    assert item["price_max"] == "99.90"
     assert item["currency"] == "EUR"
     assert item["last_scraped_at"] is not None
     assert "sources" not in item
@@ -216,6 +221,21 @@ def test_product_detail_returns_summary_and_sizes(
         manufacturer=manufacturer,
         category=category,
         price=Decimal("99.90"),
+        price_max=Decimal("119.90"),
+        variants=[
+            ScrapedVariant(
+                size="40",
+                price=Decimal("99.90"),
+                currency="EUR",
+                availability="in_stock",
+            ),
+            ScrapedVariant(
+                size="41",
+                price=Decimal("119.90"),
+                currency="EUR",
+                availability="in_stock",
+            ),
+        ],
     )
 
     response = client.get(
@@ -229,16 +249,48 @@ def test_product_detail_returns_summary_and_sizes(
     assert payload["title"] == "La Sportiva Solution"
     assert payload["source_count"] == 1
     assert payload["sizes"] == ["40", "41"]
-    assert payload["lowest_price"] == "99.90"
+    assert payload["price_min"] == "99.90"
+    assert payload["price_max"] == "119.90"
+    assert payload["size_prices"] == [
+        {
+            "size": "40",
+            "price": "99.90",
+            "currency": "EUR",
+            "source_slug": "bergfreunde",
+        },
+        {
+            "size": "41",
+            "price": "119.90",
+            "currency": "EUR",
+            "source_slug": "bergfreunde",
+        },
+    ]
     assert payload["manufacturer"]["slug"] == "la-sportiva"
     assert payload["category"]["slug"] == "climbing-shoes"
     assert len(payload["sources"]) == 1
     offer = payload["sources"][0]
     assert offer["source"]["slug"] == "bergfreunde"
     assert offer["url"] == "https://example.test/solution"
-    assert offer["price"] == "99.90"
+    assert offer["price_min"] == "99.90"
+    assert offer["price_max"] == "119.90"
     assert offer["currency"] == "EUR"
     assert offer["sizes"] == ["40", "41"]
+    assert offer["variants"] == [
+        {
+            "size": "40",
+            "price": "99.90",
+            "currency": "EUR",
+            "availability": "in_stock",
+            "list_price": None,
+        },
+        {
+            "size": "41",
+            "price": "119.90",
+            "currency": "EUR",
+            "availability": "in_stock",
+            "list_price": None,
+        },
+    ]
 
 
 def test_product_detail_without_sources_returns_empty_list(
@@ -291,10 +343,12 @@ def test_product_sources_returns_shop_offers(
     offer = payload["items"][0]
     assert offer["source"] == {"id": shop.id, "slug": "bergfreunde"}
     assert offer["url"] == "https://example.test/solution"
-    assert offer["price"] == "99.90"
+    assert offer["price_min"] == "99.90"
+    assert offer["price_max"] == "99.90"
     assert offer["currency"] == "EUR"
     assert offer["availability"] == "in_stock"
     assert offer["sizes"] == ["40", "41"]
+    assert offer["variants"] == []
     assert offer["last_error"] is None
 
 

@@ -9,7 +9,7 @@ from app.models.manufacturer import Manufacturer
 from app.models.product import Product
 from app.models.product_source import ProductSource
 from app.models.source import Source
-from app.scrapers.base import ScrapedProduct
+from app.scrapers.base import ScrapedProduct, ScrapedVariant
 from app.services.products import ProductRepository
 
 
@@ -120,7 +120,9 @@ def test_update_scraped_source_and_product_detail(session: Session) -> None:
     detail = repository.get_product_detail(product.id or 0)
 
     assert detail is not None
-    assert detail.lowest_price == Decimal("131.96")
+    assert detail.price_min == Decimal("131.96")
+    assert detail.price_max == Decimal("131.96")
+    assert detail.size_prices == []
     assert detail.currency == "EUR"
     assert detail.last_scraped_at == scraped_at
     assert detail.image_url == "https://example.test/large.jpg"
@@ -128,6 +130,102 @@ def test_update_scraped_source_and_product_detail(session: Session) -> None:
     assert detail.sources[0].sizes == ["34", "34.5", "35"]
     assert detail.sources[0].source.slug == "bergfreunde"
     assert detail.sources[0].link.external_id == "301-0448"
+
+
+def test_price_range_and_size_prices_ignore_out_of_stock_variants(
+    session: Session,
+) -> None:
+    repository = ProductRepository(session)
+    product = repository.create_product(title="Ocun Havoc")
+    bergfreunde = _shop(session)
+    hardloop = _shop(session, "hardloop")
+    scraped_at = datetime(2026, 11, 12, 8, 0, tzinfo=UTC)
+
+    bergfreunde_link = repository.add_product_source(
+        product_id=product.id or 0,
+        source_id=bergfreunde.id or 0,
+        url="https://example.test/havoc-bergfreunde",
+    )
+    hardloop_link = repository.add_product_source(
+        product_id=product.id or 0,
+        source_id=hardloop.id or 0,
+        url="https://example.test/havoc-hardloop",
+    )
+
+    repository.update_scraped_source(
+        bergfreunde_link,
+        ScrapedProduct(
+            external_id="bergfreunde",
+            title="Ocun Havoc",
+            price=Decimal("103.00"),
+            price_max=Decimal("114.99"),
+            currency="EUR",
+            availability="in_stock",
+            variants=[
+                ScrapedVariant(
+                    size="43",
+                    price=Decimal("103.00"),
+                    currency="EUR",
+                    availability="in_stock",
+                ),
+                ScrapedVariant(
+                    size="37",
+                    price=Decimal("114.99"),
+                    currency="EUR",
+                    availability="in_stock",
+                ),
+                ScrapedVariant(
+                    size="38",
+                    price=Decimal("99.00"),
+                    currency="EUR",
+                    availability="out_of_stock",
+                ),
+            ],
+        ),
+        scraped_at=scraped_at,
+    )
+    repository.update_scraped_source(
+        hardloop_link,
+        ScrapedProduct(
+            external_id="hardloop",
+            title="Ocun Havoc",
+            price=Decimal("104.99"),
+            price_max=Decimal("120.00"),
+            currency="EUR",
+            availability="in_stock",
+            variants=[
+                ScrapedVariant(
+                    size="37",
+                    price=Decimal("104.99"),
+                    currency="EUR",
+                    availability="in_stock",
+                ),
+                ScrapedVariant(
+                    size="43",
+                    price=Decimal("120.00"),
+                    currency="EUR",
+                    availability="in_stock",
+                ),
+            ],
+        ),
+        scraped_at=scraped_at,
+    )
+    session.commit()
+
+    page = repository.list_products()
+    detail = repository.get_product_detail(product.id or 0)
+
+    assert page.products[0].price_min == Decimal("103.00")
+    assert page.products[0].price_max == Decimal("120.00")
+    assert detail is not None
+    assert detail.price_min == Decimal("103.00")
+    assert detail.price_max == Decimal("120.00")
+    assert [
+        (item.size, item.price, item.source_slug) for item in detail.size_prices
+    ] == [
+        ("37", Decimal("104.99"), "hardloop"),
+        ("43", Decimal("103.00"), "bergfreunde"),
+    ]
 
 
 def test_list_products_aggregates_offers(session: Session) -> None:
@@ -157,7 +255,8 @@ def test_list_products_aggregates_offers(session: Session) -> None:
     assert page.total == 1
     assert page.products[0].product.title == "La Sportiva Solution"
     assert page.products[0].source_count == 1
-    assert page.products[0].lowest_price == Decimal("99.90")
+    assert page.products[0].price_min == Decimal("99.90")
+    assert page.products[0].price_max == Decimal("99.90")
     assert page.products[0].currency == "EUR"
 
 
@@ -205,9 +304,11 @@ def test_lowest_price_ignores_out_of_stock_sources(session: Session) -> None:
     page = repository.list_products()
     detail = repository.get_product_detail(product.id or 0)
 
-    assert page.products[0].lowest_price == Decimal("131.21")
+    assert page.products[0].price_min == Decimal("131.21")
+    assert page.products[0].price_max == Decimal("131.21")
     assert detail is not None
-    assert detail.lowest_price == Decimal("131.21")
+    assert detail.price_min == Decimal("131.21")
+    assert detail.price_max == Decimal("131.21")
 
 
 def test_lowest_price_is_none_when_all_sources_are_out_of_stock(
@@ -237,9 +338,12 @@ def test_lowest_price_is_none_when_all_sources_are_out_of_stock(
     page = repository.list_products()
     detail = repository.get_product_detail(product.id or 0)
 
-    assert page.products[0].lowest_price is None
+    assert page.products[0].price_min is None
+    assert page.products[0].price_max is None
     assert detail is not None
-    assert detail.lowest_price is None
+    assert detail.price_min is None
+    assert detail.price_max is None
+    assert detail.size_prices == []
 
 
 def test_remove_product_source(session: Session) -> None:

@@ -14,6 +14,8 @@ from app.scrapers.base import (
     ProductAvailability,
     ProductSourceAdapter,
     ScrapedProduct,
+    ScrapedVariant,
+    summarize_variants,
 )
 from app.scrapers.config import resolve_http_profile
 from app.scrapers.http import fetch_text, text_session, validate_url
@@ -27,6 +29,7 @@ DEFAULT_CURRENCY = "EUR"
 DOM_SIZE_SELECTOR = "#js-varlist-size"
 DOM_UNAVAILABLE_CLASS = "js-currently-not-available"
 OUT_OF_STOCK_VALUES = frozenset({"outofstock", "soldout", "discontinued"})
+BARE_NUMBER_RE = re.compile(r"^\d+(?:[.,]\d+)?$")
 
 
 @register_product_adapter
@@ -81,12 +84,17 @@ class BergfreundeProductAdapter(ProductSourceAdapter):
             return None
 
         stock = main.get("stockStatus")
-        price = _to_decimal(main.get("price"))
+        main_price = _to_decimal(main.get("price"))
         list_price = _to_decimal(main.get("tprice"))
         image_url = (
             _first_image(product_json.get("image"))
             or _as_str(main.get("largeimage"))
             or _as_str(main.get("detailimage"))
+        )
+        scraped_variants = _scraped_variants(variants, product_group=product_group)
+        price, price_max = summarize_variants(
+            scraped_variants,
+            fallback_price=main_price,
         )
         raw_data = cls._raw_data(
             url=url,
@@ -103,10 +111,12 @@ class BergfreundeProductAdapter(ProductSourceAdapter):
             title=title,
             url=url,
             price=price,
+            price_max=price_max,
             currency=DEFAULT_CURRENCY if price is not None else None,
             availability=_availability(stock),
             image_url=image_url,
             sizes=_sizes(soup, variants, product_group),
+            variants=scraped_variants,
             raw_data=raw_data,
         )
 
@@ -419,6 +429,51 @@ def _size_system(value: Any) -> SizeSystem:
         return "UK"
     if "us" in normalized:
         return "US"
+    return "EU"
+
+
+def _scraped_variants(
+    variants: dict[str, Any],
+    *,
+    product_group: dict[str, Any],
+) -> list[ScrapedVariant]:
+    entries = _variants(variants)
+    systems = {name: system for name, system, _ in _size_specs(product_group)}
+    default_system = _variant_size_system(entries)
+    result: list[ScrapedVariant] = []
+    for entry in entries:
+        size = _as_str(entry.get("size"))
+        if size is None:
+            continue
+        system = systems.get(size, default_system)
+        result.append(
+            ScrapedVariant(
+                size=normalize_size(size, system=system) or size,
+                price=_to_decimal(entry.get("price")),
+                currency=DEFAULT_CURRENCY,
+                availability=entry.get("availability"),
+                list_price=_to_decimal(entry.get("list_price")),
+            )
+        )
+    return result
+
+
+def _variant_size_system(entries: list[dict[str, Any]]) -> SizeSystem:
+    numbers: list[float] = []
+    for entry in entries:
+        size = _as_str(entry.get("size"))
+        if size is None:
+            continue
+        text = size.strip()
+        if not BARE_NUMBER_RE.fullmatch(text):
+            continue
+        try:
+            numbers.append(float(text.replace(",", ".")))
+        except ValueError:
+            continue
+    # Bergfreunde stores Five Ten men's shoes in UK sizes without a prefix.
+    if numbers and max(numbers) <= 20:
+        return "UK"
     return "EU"
 
 

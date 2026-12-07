@@ -59,9 +59,24 @@ def _seed_product(session: Session) -> None:
         title="La Sportiva - Solution - Kiipeilykengät",
         image_url="https://cdn.example.test/offer.jpg",
         price=Decimal("131.96"),
+        price_max=Decimal("149.90"),
         currency="EUR",
         availability="in_stock",
         sizes=["40", "41"],
+        variants=[
+            {
+                "size": "40",
+                "price": "131.96",
+                "currency": "EUR",
+                "availability": "in_stock",
+            },
+            {
+                "size": "41",
+                "price": "149.90",
+                "currency": "EUR",
+                "availability": "out_of_stock",
+            },
+        ],
         raw_data={"link": PRODUCT_URL},
         last_scraped_at=SCRAPED_AT,
     )
@@ -86,7 +101,7 @@ def test_export_product_snapshot_round_trip(
 
     snapshot = export_product_snapshot(session, source_slug=SOURCE_SLUG)
 
-    assert snapshot.schema_version == 3
+    assert snapshot.schema_version == 4
     assert snapshot.sources[0].slug == SOURCE_SLUG
     assert snapshot.manufacturers[0].slug == "la-sportiva"
     assert snapshot.categories[0].slug == "climbing-shoes"
@@ -97,6 +112,9 @@ def test_export_product_snapshot_round_trip(
     assert product.category_slug == "climbing-shoes"
     assert product.offers[0].url == PRODUCT_URL
     assert product.offers[0].price == Decimal("131.96")
+    assert product.offers[0].price_max == Decimal("149.90")
+    assert product.offers[0].variants[0].size == "40"
+    assert product.offers[0].variants[1].availability == "out_of_stock"
 
     path = tmp_path / "products.json"
     write_product_snapshot(snapshot, path)
@@ -127,7 +145,10 @@ def test_ingest_creates_data_without_network(session: Session) -> None:
     assert product.category_id == category.id
     assert link.url == PRODUCT_URL
     assert link.price == Decimal("131.96")
+    assert link.price_max == Decimal("149.90")
     assert link.sizes == ["40", "41"]
+    assert link.variants[1]["size"] == "41"
+    assert link.variants[1]["availability"] == "out_of_stock"
 
 
 def test_ingest_is_idempotent_and_refreshes_offers(session: Session) -> None:
@@ -242,7 +263,7 @@ def test_export_and_ingest_multi_source_snapshot(session: Session) -> None:
         source_slugs=[SOURCE_SLUG, "varuste"],
     )
 
-    assert snapshot.schema_version == 3
+    assert snapshot.schema_version == 4
     assert {source.slug for source in snapshot.sources} == {
         SOURCE_SLUG,
         "varuste",
@@ -262,6 +283,25 @@ def test_export_and_ingest_multi_source_snapshot(session: Session) -> None:
         PRODUCT_URL,
         varuste_url,
     }
+
+
+def test_ingest_accepts_legacy_v3_snapshot_without_variants(session: Session) -> None:
+    _seed_product(session)
+    snapshot = export_product_snapshot(session, source_slug=SOURCE_SLUG)
+    legacy = snapshot.model_copy(deep=True)
+    legacy.schema_version = 3
+    for offer in legacy.products[0].offers:
+        offer.price_max = None
+        offer.variants = []
+    _clear_products(session)
+
+    report = ingest_product_snapshot(session, legacy)
+
+    assert report.products_created == 1
+    link = session.exec(select(ProductSource)).one()
+    assert link.price == Decimal("131.96")
+    assert link.price_max is None
+    assert link.variants == []
 
 
 def test_ingest_accepts_legacy_v2_snapshot(session: Session) -> None:

@@ -147,10 +147,15 @@ def test_parse_maps_epictv_product() -> None:
     assert product.title == "La Sportiva Solution climbing shoes"
     assert product.url == PRODUCT_URL
     assert product.price == Decimal("125.74")
+    assert product.price_max == Decimal("125.74")
     assert product.currency == "USD"
     assert product.availability == "in_stock"
     assert product.image_url == PRODUCT_IMAGE
     assert product.sizes == ["40", "41"]
+    assert [(variant.size, variant.price) for variant in product.variants] == [
+        ("40", Decimal("125.74")),
+        ("41", Decimal("129.99")),
+    ]
     assert product.raw_data == {
         "link": PRODUCT_URL,
         "currency": "USD",
@@ -190,6 +195,17 @@ def test_parse_maps_epictv_product() -> None:
         "brand": "La Sportiva",
         "price": 125.74,
     }
+
+
+def test_parse_ignores_cheaper_out_of_stock_variants() -> None:
+    group = copy.deepcopy(PRODUCT_GROUP)
+    group["hasVariant"][1]["offers"]["price"] = 99.00
+
+    product = epictv.EpictvProductAdapter.parse(_html(group), PRODUCT_URL)
+
+    assert product is not None
+    assert product.price == Decimal("125.74")
+    assert product.price_max == Decimal("125.74")
 
 
 def test_parse_marks_product_out_of_stock_when_all_variants_are_out() -> None:

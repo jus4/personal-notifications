@@ -162,11 +162,22 @@ curl -s http://localhost:8000/api/v1/products \
 slug). The response contains `items`, `total`, `page`, `per_page`, and `pages`.
 Prices are serialized as decimal strings.
 
+Product prices are exposed as `price_min` and `price_max`. Both are calculated
+from in-stock variants only: `price_min` is the cheapest available size at any
+shop (the "from" price), and `price_max` is the most expensive available size.
+Shop offers whose availability is `out_of_stock` are ignored. When a shop has a
+single price or its variants do not carry prices, `price_max` equals
+`price_min`.
+
 `GET /api/v1/products/{id}` includes the product's linked shop offers inline
-under `sources`. Each source includes its available `sizes`, and the response
-also keeps a top-level `sizes` union for compatibility. Products without linked
-offers return `"sources": []`. The `GET /api/v1/products/{id}/sources` endpoint
-remains available when only the offers are needed.
+under `sources`. Each source includes its available `sizes`, normalized
+`variants` (with per-size `price`, `currency`, `availability`, and optional
+`list_price`), and its own `price_min`/`price_max`. The response also includes
+`size_prices`, the cheapest in-stock price for each canonical EU size across
+all shops. The top-level `sizes` union is kept for compatibility. Products
+without linked offers return `"sources": []`. The
+`GET /api/v1/products/{id}/sources` endpoint remains available when only the
+offers are needed.
 
 Invalid, missing, or expired tokens return `401`. The frontend should request a
 new token and retry the request.
@@ -309,9 +320,10 @@ Use `--dry-run` with `products ingest` to validate the snapshot and roll back
 all writes. The ingest is idempotent: products are matched by shop URL, existing
 offers are refreshed, and manually edited product titles are preserved.
 
-The snapshot format is version 3 and can contain offers from multiple product
-sources. Legacy version 2 snapshots are still accepted. Snapshots exported
-before category support (version 1) are rejected, so re-export before ingesting.
+The snapshot format is version 4 and can contain offers from multiple product
+sources, including per-size variants and price ranges. Legacy version 2 and 3
+snapshots are still accepted. Snapshots exported before category support
+(version 1) are rejected, so re-export before ingesting.
 
 Without `--source`, `products export` includes every product source. These
 commands are manual one-time tools and are not part of the schedulers or cron
@@ -334,6 +346,20 @@ uv run python -m app.cli products normalize-sizes --source bergfreunde --apply
 
 The command is idempotent and reports the number of offers changed per product
 source. `raw_data` keeps the original scraped labels.
+
+## Backfill product variants
+
+Offers scraped before per-size pricing was introduced have empty `variants` and
+no `price_max`. The backfill command rebuilds both from the stored `raw_data`
+without re-scraping. It defaults to a dry run and only writes with `--apply`:
+
+```bash
+uv run python -m app.cli products backfill-variants
+uv run python -m app.cli products backfill-variants --apply
+```
+
+Offers whose adapter or raw data cannot be interpreted are left untouched.
+Re-scraping an offer always writes the same normalized data.
 
 ## Tests and linting
 
@@ -429,9 +455,11 @@ product URLs live on `product_sources`.
 - `title`
 - `image_url`
 - `price`
+- `price_max`
 - `currency`
 - `availability`
 - `sizes`
+- `variants`
 - `raw_data`
 - `last_scraped_at`
 - `last_error`
@@ -445,15 +473,22 @@ product URLs live on `product_sources`.
 
 A `Product` is the canonical product (for example La Sportiva Solution). Each
 `product_sources` row links that product to a shop-specific URL and stores the
-latest scraped price, sizes, availability, image, and raw data.
+latest scraped price range, per-size variants, sizes, availability, image, and
+raw data.
+
+Product prices differ by size, so the stored `price` is the cheapest in-stock
+variant (the "from" price) and `price_max` is the most expensive in-stock
+variant. Out-of-stock variants never contribute to either value. The normalized
+`variants` list keeps each size's price and availability so the API can compare
+shops per size.
 
 The product UI supports:
 
 - creating canonical products with a title and optional image;
 - linking and unlinking shop product URLs;
-- viewing per-shop prices, sizes, availability, scrape times, and errors;
-- viewing the lowest linked price and each shop's available sizes under the
-  shop in the offers table;
+- viewing per-shop price ranges, sizes, availability, scrape times, and errors;
+- viewing the lowest linked price, the price range, and each shop's available
+  sizes under the shop in the offers table;
 - reviewing failed product offers at `/product-sources`, testing a corrected
   URL, and saving it without clearing existing scraped offer data.
 

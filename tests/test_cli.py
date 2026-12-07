@@ -253,7 +253,7 @@ def test_products_export_and_ingest(
     )
 
     snapshot = read_product_snapshot(output)
-    assert snapshot.schema_version == 3
+    assert snapshot.schema_version == 4
     assert snapshot.products[0].title == "La Sportiva Solution"
     assert snapshot.products[0].category_slug == "climbing-shoes"
     assert snapshot.products[0].offers[0].price == Decimal("99.90")

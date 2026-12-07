@@ -123,6 +123,7 @@ def test_parse_maps_aminoporssi_product() -> None:
     assert product.title == "La Sportiva Solution kiipeilykengät"
     assert product.url == PRODUCT_URL
     assert product.price == Decimal("149.90")
+    assert product.price_max == Decimal("149.90")
     assert product.currency == "EUR"
     assert product.availability == "in_stock"
     assert product.image_url == (
@@ -130,6 +131,10 @@ def test_parse_maps_aminoporssi_product() -> None:
         "LaSportiva_Solution_7.jpg?v=1669201384"
     )
     assert product.sizes == ["39.5", "40"]
+    assert [(variant.size, variant.price) for variant in product.variants] == [
+        ("39.5", Decimal("149.90")),
+        ("40", Decimal("159.90")),
+    ]
     assert product.raw_data == {
         "link": PRODUCT_URL,
         "currency": "EUR",
@@ -161,6 +166,27 @@ def test_parse_maps_aminoporssi_product() -> None:
         "product_type": "Kiipeilykengät",
         "price": 149.9,
     }
+
+
+def test_parse_ignores_cheaper_out_of_stock_variants() -> None:
+    payload = {
+        **PRODUCT_PAYLOAD,
+        "variants": [
+            {
+                **PRODUCT_PAYLOAD["variants"][0],
+            },
+            {
+                **PRODUCT_PAYLOAD["variants"][1],
+                "price": 9990,
+            },
+        ],
+    }
+
+    product = aminoporssi.AminoporssiProductAdapter.parse(payload, PRODUCT_URL)
+
+    assert product is not None
+    assert product.price == Decimal("149.90")
+    assert product.price_max == Decimal("149.90")
 
 
 def test_parse_maps_out_of_stock_product() -> None:

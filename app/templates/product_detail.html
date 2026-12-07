@@ -74,10 +74,14 @@
             </span>
           </p>
           <p>
-            Lowest price:
+            Price range:
             <span class="font-medium text-slate-200">
-              {% if detail.lowest_price is not none %}
-                {{ "%.2f"|format(detail.lowest_price) }} {{ detail.currency or "EUR" }}
+              {% if detail.price_min is not none %}
+                {% if detail.price_max is not none and detail.price_max != detail.price_min %}
+                  {{ "%.2f"|format(detail.price_min) }} – {{ "%.2f"|format(detail.price_max) }} {{ detail.currency or "EUR" }}
+                {% else %}
+                  from {{ "%.2f"|format(detail.price_min) }} {{ detail.currency or "EUR" }}
+                {% endif %}
               {% else %}
                 —
               {% endif %}
@@ -205,7 +209,11 @@
             </td>
             <td class="whitespace-nowrap px-5 py-3 text-slate-300">
               {% if item.link.price is not none %}
-                {{ "%.2f"|format(item.link.price) }} {{ item.link.currency or "EUR" }}
+                {% if item.link.price_max is not none and item.link.price_max != item.link.price %}
+                  {{ "%.2f"|format(item.link.price) }} – {{ "%.2f"|format(item.link.price_max) }} {{ item.link.currency or "EUR" }}
+                {% else %}
+                  {{ "%.2f"|format(item.link.price) }} {{ item.link.currency or "EUR" }}
+                {% endif %}
               {% else %}
                 <span class="text-slate-600">—</span>
               {% endif %}

@@ -174,10 +174,15 @@ def test_parse_maps_hardloop_product() -> None:
     assert product.title == "La Sportiva Solution - Kiipeilykengät - Miehet"
     assert product.url == PRODUCT_URL
     assert product.price == Decimal("129.91")
+    assert product.price_max == Decimal("129.91")
     assert product.currency == "EUR"
     assert product.availability == "in_stock"
     assert product.image_url == PRODUCT_IMAGE
     assert product.sizes == ["40", "41"]
+    assert [(variant.size, variant.price) for variant in product.variants] == [
+        ("40", Decimal("129.91")),
+        ("41", Decimal("139.91")),
+    ]
     assert product.raw_data == {
         "link": PRODUCT_URL,
         "currency": "EUR",
@@ -208,6 +213,21 @@ def test_parse_maps_hardloop_product() -> None:
         "price": 129.91,
         "list_price": 164.9,
     }
+
+
+def test_parse_ignores_cheaper_out_of_stock_variants() -> None:
+    next_data = copy.deepcopy(NEXT_DATA)
+    color_refs = next_data["props"]["pageProps"]["fallback"][
+        "https://api-shop.hardloop.fr/api/v2/products/75320/color-references"
+    ]
+    out_of_stock = color_refs["color_references"][0]["variations"][1]
+    out_of_stock["prices"]["price"] = "99.00"
+
+    product = hardloop.HardloopProductAdapter.parse(_html(next_data), PRODUCT_URL)
+
+    assert product is not None
+    assert product.price == Decimal("129.91")
+    assert product.price_max == Decimal("129.91")
 
 
 def test_parse_marks_product_out_of_stock_when_all_quantities_are_zero() -> None:
