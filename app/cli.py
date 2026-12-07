@@ -24,6 +24,7 @@ from app.services.product_snapshot import (
     read_product_snapshot,
     write_product_snapshot,
 )
+from app.services.product_variants import backfill_product_variants
 from app.services.scrape import run_source
 
 logger = logging.getLogger(__name__)
@@ -125,6 +126,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--dry-run",
         action="store_true",
         help="Validate and plan the ingest, then roll back",
+    )
+
+    backfill_parser = product_subparsers.add_parser(
+        "backfill-variants",
+        help="Derive per-size variants and price ranges from stored raw data",
+    )
+    backfill_parser.add_argument(
+        "--apply",
+        action="store_true",
+        help="Write the derived variants (default: dry run)",
     )
 
     normalize_parser = product_subparsers.add_parser(
@@ -302,6 +313,27 @@ def _normalize_product_sizes(args: argparse.Namespace) -> int:
     return 0
 
 
+def _backfill_product_variants(args: argparse.Namespace) -> int:
+    with Session(engine) as session:
+        try:
+            report = backfill_product_variants(
+                session,
+                dry_run=not args.apply,
+            )
+        except Exception:
+            logger.exception("Product variant backfill failed")
+            return 1
+
+    logger.info(
+        "Backfilled product variants%s: scanned=%s updated=%s skipped=%s",
+        " (dry run)" if report.dry_run else "",
+        report.scanned,
+        report.updated,
+        report.skipped,
+    )
+    return 0
+
+
 async def _scrape_products(args: argparse.Namespace) -> int:
     with Session(engine) as session:
         try:
@@ -401,6 +433,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _export_products(args)
         if args.products_command == "ingest":
             return _ingest_products(args)
+        if args.products_command == "backfill-variants":
+            return _backfill_product_variants(args)
         if args.products_command == "normalize-sizes":
             return _normalize_product_sizes(args)
 

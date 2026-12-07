@@ -163,6 +163,8 @@ def test_parse_maps_varuste_product() -> None:
     assert product.title == "La Sportiva Solution"
     assert product.url == PRODUCT_URL
     assert product.price == Decimal("139.90")
+    assert product.price_max == Decimal("139.90")
+    assert product.variants == []
     assert product.currency == "EUR"
     assert product.availability == "in_stock"
     assert product.image_url == (

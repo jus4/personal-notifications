@@ -1,4 +1,5 @@
 import asyncio
+import copy
 import json
 from contextlib import asynccontextmanager
 from decimal import Decimal
@@ -197,10 +198,17 @@ def test_parse_maps_tradeinn_product() -> None:
     assert product.title == "La sportiva Solution Kiipeilykengät"
     assert product.url == PRODUCT_URL
     assert product.price == Decimal("136.99")
+    assert product.price_max == Decimal("144.49")
     assert product.currency == "EUR"
     assert product.availability == "in_stock"
     assert product.image_url == PRODUCT_IMAGE
     assert product.sizes == ["36", "36.5", "37.5", "38"]
+    assert [(variant.size, variant.price) for variant in product.variants] == [
+        ("36", Decimal("136.99")),
+        ("36.5", Decimal("144.49")),
+        ("37.5", Decimal("144.49")),
+        ("38", Decimal("136.99")),
+    ]
     assert product.raw_data == {
         "link": PRODUCT_URL,
         "currency": "EUR",
@@ -261,6 +269,18 @@ def test_parse_maps_tradeinn_product() -> None:
         "rating": {"value": "5", "count": "73"},
         "price": 136.99,
     }
+
+
+def test_parse_ignores_out_of_stock_variant_prices() -> None:
+    payload = copy.deepcopy(PRODUCT_GROUP)
+    out_of_stock = payload["mainEntity"]["hasVariant"][2]
+    out_of_stock["offers"]["price"] = "99.00"
+
+    product = tradeinn.TradeinnProductAdapter.parse(_html(payload), PRODUCT_URL)
+
+    assert product is not None
+    assert product.price == Decimal("136.99")
+    assert product.price_max == Decimal("144.49")
 
 
 def test_parse_supports_single_product_and_offer_list() -> None:

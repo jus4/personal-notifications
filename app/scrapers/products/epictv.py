@@ -13,11 +13,13 @@ from app.scrapers.base import (
     ProductAvailability,
     ProductSourceAdapter,
     ScrapedProduct,
+    ScrapedVariant,
+    summarize_variants,
 )
 from app.scrapers.config import resolve_http_profile
 from app.scrapers.http import fetch_text, text_session, validate_url
 from app.scrapers.registry import register_product_adapter
-from app.services.sizes import normalize_sizes
+from app.services.sizes import normalize_size, normalize_sizes
 
 logger = logging.getLogger(__name__)
 
@@ -74,8 +76,12 @@ class EpictvProductAdapter(ProductSourceAdapter):
             logger.warning("Could not extract product identity from %s", url)
             return None
 
-        price = _lowest_price(entity, variants)
         currency = _currency(entity, variants)
+        scraped_variants = _scraped_variants(variants, currency=currency)
+        price, price_max = summarize_variants(
+            scraped_variants,
+            fallback_price=_price(entity),
+        )
         if currency is None and price is not None:
             currency = DEFAULT_CURRENCY
 
@@ -84,10 +90,12 @@ class EpictvProductAdapter(ProductSourceAdapter):
             title=title,
             url=url,
             price=price,
+            price_max=price_max,
             currency=currency,
             availability=_availability(entity, variants),
             image_url=_first_image(entity.get("image")) or _variant_image(variants),
             sizes=_sizes(variants),
+            variants=scraped_variants,
             raw_data=cls._raw_data(
                 url=url,
                 entity=entity,
@@ -187,19 +195,31 @@ def _offer(variant: dict[str, Any]) -> dict[str, Any]:
     return offers if isinstance(offers, dict) else {}
 
 
-def _lowest_price(
-    entity: dict[str, Any],
+def _scraped_variants(
     variants: list[dict[str, Any]],
-) -> Decimal | None:
-    prices = [
-        price
-        for variant in variants
-        for price in [_price(variant)]
-        if price is not None
-    ]
-    if prices:
-        return min(prices)
-    return _price(entity)
+    *,
+    currency: str | None,
+) -> list[ScrapedVariant]:
+    result: list[ScrapedVariant] = []
+    for variant in variants:
+        size = _as_str(variant.get("size"))
+        if size is None:
+            continue
+        offer = _offer(variant)
+        variant_currency = _as_str(offer.get("priceCurrency"))
+        result.append(
+            ScrapedVariant(
+                size=normalize_size(size, system="EU") or size,
+                price=_to_decimal(offer.get("price")),
+                currency=(
+                    variant_currency.upper()
+                    if variant_currency is not None
+                    else currency or DEFAULT_CURRENCY
+                ),
+                availability=_normalize_availability(offer.get("availability")),
+            )
+        )
+    return result
 
 
 def _price(entity: dict[str, Any]) -> Decimal | None:

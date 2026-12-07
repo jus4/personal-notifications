@@ -31,7 +31,11 @@
         <p>
           Price:
           {% if scraped.price is not none %}
-            {{ "%.2f"|format(scraped.price) }} {{ scraped.currency or "EUR" }}
+            {% if scraped.price_max is not none and scraped.price_max != scraped.price %}
+              {{ "%.2f"|format(scraped.price) }} – {{ "%.2f"|format(scraped.price_max) }} {{ scraped.currency or "EUR" }}
+            {% else %}
+              {{ "%.2f"|format(scraped.price) }} {{ scraped.currency or "EUR" }}
+            {% endif %}
           {% else %}
             —
           {% endif %}

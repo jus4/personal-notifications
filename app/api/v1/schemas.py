@@ -33,7 +33,8 @@ class ProductListItem(BaseModel):
     manufacturer: ManufacturerRef | None = None
     category: CategoryRef | None = None
     source_count: int
-    lowest_price: Decimal | None = None
+    price_min: Decimal | None = None
+    price_max: Decimal | None = None
     currency: str | None = None
     last_scraped_at: datetime | None = None
 
@@ -51,6 +52,14 @@ class ProductSourceShop(BaseModel):
     slug: str
 
 
+class ProductVariantItem(BaseModel):
+    size: str
+    price: Decimal | None = None
+    currency: str | None = None
+    availability: str | None = None
+    list_price: Decimal | None = None
+
+
 class ProductSourceItem(BaseModel):
     id: int
     source: ProductSourceShop
@@ -58,10 +67,12 @@ class ProductSourceItem(BaseModel):
     external_id: str | None = None
     title: str | None = None
     image_url: str | None = None
-    price: Decimal | None = None
+    price_min: Decimal | None = None
+    price_max: Decimal | None = None
     currency: str | None = None
     availability: str | None = None
     sizes: list[str] = Field(default_factory=list)
+    variants: list[ProductVariantItem] = Field(default_factory=list)
     last_scraped_at: datetime | None = None
     last_error: str | None = None
 
@@ -71,6 +82,13 @@ class ProductSourcesResponse(BaseModel):
     total: int
 
 
+class ProductSizePrice(BaseModel):
+    size: str
+    price: Decimal
+    currency: str | None = None
+    source_slug: str
+
+
 class ProductDetailResponse(BaseModel):
     id: int
     title: str
@@ -78,10 +96,12 @@ class ProductDetailResponse(BaseModel):
     manufacturer: ManufacturerRef | None = None
     category: CategoryRef | None = None
     source_count: int
-    lowest_price: Decimal | None = None
+    price_min: Decimal | None = None
+    price_max: Decimal | None = None
     currency: str | None = None
     last_scraped_at: datetime | None = None
     sizes: list[str] = Field(default_factory=list)
+    size_prices: list[ProductSizePrice] = Field(default_factory=list)
     sources: list[ProductSourceItem] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime

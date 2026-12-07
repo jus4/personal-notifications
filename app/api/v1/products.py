@@ -11,6 +11,10 @@ from app.api.v1.schemas import (
     ProductSourceItem,
     ProductSourceShop,
     ProductSourcesResponse,
+    ProductVariantItem,
+)
+from app.api.v1.schemas import (
+    ProductSizePrice as ProductSizePriceResponse,
 )
 from app.core.security import require_bearer_token
 from app.db.session import SessionDep
@@ -117,7 +121,8 @@ def _list_item(card: ProductCard) -> ProductListItem:
         manufacturer=_manufacturer_ref(card.manufacturer),
         category=_category_ref(card.category),
         source_count=card.source_count,
-        lowest_price=card.lowest_price,
+        price_min=card.price_min,
+        price_max=card.price_max,
         currency=card.currency,
         last_scraped_at=card.last_scraped_at,
     )
@@ -131,10 +136,20 @@ def _detail(detail: ProductDetail) -> ProductDetailResponse:
         manufacturer=_manufacturer_ref(detail.manufacturer),
         category=_category_ref(detail.category),
         source_count=len(detail.sources),
-        lowest_price=detail.lowest_price,
+        price_min=detail.price_min,
+        price_max=detail.price_max,
         currency=detail.currency,
         last_scraped_at=detail.last_scraped_at,
         sizes=detail.sizes,
+        size_prices=[
+            ProductSizePriceResponse(
+                size=item.size,
+                price=item.price,
+                currency=item.currency,
+                source_slug=item.source_slug,
+            )
+            for item in detail.size_prices
+        ],
         sources=[_source_item(source) for source in detail.sources],
         created_at=detail.product.created_at,
         updated_at=detail.product.updated_at,
@@ -152,10 +167,26 @@ def _source_item(source: ProductSourceView) -> ProductSourceItem:
         external_id=source.link.external_id,
         title=source.link.title,
         image_url=source.link.image_url,
-        price=source.link.price,
+        price_min=source.link.price,
+        price_max=(
+            source.link.price_max
+            if source.link.price_max is not None
+            else source.link.price
+        ),
         currency=source.link.currency,
         availability=source.link.availability,
         sizes=source.sizes,
+        variants=[
+            ProductVariantItem(
+                size=variant.get("size", ""),
+                price=variant.get("price"),
+                currency=variant.get("currency"),
+                availability=variant.get("availability"),
+                list_price=variant.get("list_price"),
+            )
+            for variant in (source.link.variants or [])
+            if isinstance(variant, dict) and variant.get("size")
+        ],
         last_scraped_at=source.link.last_scraped_at,
         last_error=source.link.last_error,
     )

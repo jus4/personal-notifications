@@ -152,10 +152,10 @@ def ingest_product_snapshot(
     *,
     dry_run: bool = False,
 ) -> IngestReport:
-    if snapshot.schema_version not in {2, SCHEMA_VERSION}:
+    if snapshot.schema_version not in {2, 3, SCHEMA_VERSION}:
         raise ValueError(
             f"Unsupported snapshot schema version {snapshot.schema_version}; "
-            f"expected 2 or {SCHEMA_VERSION}"
+            f"expected 2, 3 or {SCHEMA_VERSION}"
         )
 
     snapshot_sources = _snapshot_sources(snapshot)
@@ -216,9 +216,11 @@ def _source_snapshot(
         title=link.title,
         image_url=link.image_url,
         price=link.price,
+        price_max=link.price_max,
         currency=link.currency,
         availability=link.availability,
         sizes=normalize_sizes(link.sizes or []),
+        variants=[dict(variant) for variant in (link.variants or [])],
         raw_data=link.raw_data,
         last_scraped_at=link.last_scraped_at,
         last_error=link.last_error,
@@ -528,9 +530,13 @@ def _apply_offer(
     link.title = offer.title
     link.image_url = offer.image_url
     link.price = offer.price
+    link.price_max = offer.price_max
     link.currency = offer.currency
     link.availability = offer.availability
     link.sizes = normalize_sizes(offer.sizes)
+    link.variants = [
+        variant.model_dump(mode="json", exclude_none=True) for variant in offer.variants
+    ]
     link.raw_data = offer.raw_data
     link.last_scraped_at = offer.last_scraped_at
     link.last_error = offer.last_error

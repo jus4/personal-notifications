@@ -9,11 +9,13 @@ from app.scrapers.base import (
     ProductAvailability,
     ProductSourceAdapter,
     ScrapedProduct,
+    ScrapedVariant,
+    summarize_variants,
 )
 from app.scrapers.config import resolve_http_profile
 from app.scrapers.http import fetch_json, validate_url
 from app.scrapers.registry import register_product_adapter
-from app.services.sizes import normalize_sizes
+from app.services.sizes import normalize_size, normalize_sizes
 
 logger = logging.getLogger(__name__)
 
@@ -65,11 +67,17 @@ class AminoporssiProductAdapter(ProductSourceAdapter):
         if not isinstance(options, list):
             options = []
 
-        price = _price_from_cents(payload.get("price_min"))
-        if price is None:
-            price = _price_from_cents(payload.get("price"))
-        if price is None:
-            price = _min_variant_price(variants)
+        fallback_price = _price_from_cents(payload.get("price_min"))
+        if fallback_price is None:
+            fallback_price = _price_from_cents(payload.get("price"))
+        if fallback_price is None:
+            fallback_price = _min_variant_price(variants)
+
+        scraped_variants = _scraped_variants(options, variants)
+        price, price_max = summarize_variants(
+            scraped_variants,
+            fallback_price=fallback_price,
+        )
 
         compare_at_price = _positive_price(payload.get("compare_at_price_min"))
         if compare_at_price is None:
@@ -94,10 +102,12 @@ class AminoporssiProductAdapter(ProductSourceAdapter):
             title=title,
             url=url,
             price=price,
+            price_max=price_max,
             currency=DEFAULT_CURRENCY if price is not None else None,
             availability=_availability(payload, variants),
             image_url=image_url,
             sizes=_sizes(options),
+            variants=scraped_variants,
             raw_data=raw_data,
         )
 
@@ -163,6 +173,54 @@ def _availability(
     if variant_values:
         return "out_of_stock"
     return None
+
+
+def _scraped_variants(
+    options: list[Any],
+    variants: list[Any],
+) -> list[ScrapedVariant]:
+    size_index: int | None = None
+    for index, option in enumerate(options):
+        if not isinstance(option, dict):
+            continue
+        name = _as_str(option.get("name"))
+        if name is not None and _is_size_option(name):
+            size_index = index
+            break
+    if size_index is None:
+        return []
+
+    result: list[ScrapedVariant] = []
+    for variant in variants:
+        if not isinstance(variant, dict):
+            continue
+        values = variant.get("options")
+        size = None
+        if isinstance(values, list) and size_index < len(values):
+            size = _as_str(values[size_index])
+        if size is None:
+            size = _as_str(variant.get("title"))
+        if size is None:
+            continue
+
+        available = variant.get("available")
+        if available is True:
+            availability: ProductAvailability | None = "in_stock"
+        elif available is False:
+            availability = "out_of_stock"
+        else:
+            availability = None
+
+        result.append(
+            ScrapedVariant(
+                size=normalize_size(size, system="EU") or size,
+                price=_price_from_cents(variant.get("price")),
+                currency=DEFAULT_CURRENCY,
+                availability=availability,
+                list_price=_positive_price(variant.get("compare_at_price")),
+            )
+        )
+    return result
 
 
 def _sizes(options: list[Any]) -> list[str]:

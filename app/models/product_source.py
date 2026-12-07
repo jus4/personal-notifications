@@ -29,9 +29,14 @@ class ProductSource(SQLModel, table=True):
         default=None,
         sa_column=Column(Numeric(10, 2), nullable=True),
     )
+    price_max: Decimal | None = Field(
+        default=None,
+        sa_column=Column(Numeric(10, 2), nullable=True),
+    )
     currency: str | None = Field(default=None, max_length=8)
     availability: str | None = Field(default=None, max_length=32)
     sizes: list[str] = Field(default_factory=list, sa_type=JSON_TYPE)
+    variants: list[dict[str, Any]] = Field(default_factory=list, sa_type=JSON_TYPE)
     raw_data: dict[str, Any] | None = Field(default=None, sa_type=JSON_TYPE)
     last_scraped_at: datetime | None = Field(
         default=None,

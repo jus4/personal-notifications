@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.models.common import utcnow
 from app.services.sizes import normalize_sizes
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 
 class SourceSnapshot(BaseModel):
@@ -33,6 +33,16 @@ class CategorySnapshot(BaseModel):
     name: str
 
 
+class ProductVariantSnapshot(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    size: str
+    price: Decimal | None = None
+    currency: str | None = None
+    availability: str | None = None
+    list_price: Decimal | None = None
+
+
 class ProductSourceSnapshot(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -42,9 +52,11 @@ class ProductSourceSnapshot(BaseModel):
     title: str | None = None
     image_url: str | None = None
     price: Decimal | None = None
+    price_max: Decimal | None = None
     currency: str | None = None
     availability: str | None = None
     sizes: list[str] = Field(default_factory=list)
+    variants: list[ProductVariantSnapshot] = Field(default_factory=list)
     raw_data: dict[str, Any] | None = None
     last_scraped_at: datetime | None = None
     last_error: str | None = None

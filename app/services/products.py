@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
+from typing import Any
 
 from sqlalchemy import case, func
 from sqlalchemy.exc import IntegrityError
@@ -12,16 +13,17 @@ from app.models.manufacturer import Manufacturer
 from app.models.product import Product
 from app.models.product_source import ProductSource
 from app.models.source import Source
-from app.scrapers.base import ScrapedProduct
+from app.scrapers.base import ScrapedProduct, variant_records
 from app.scrapers.http import validate_url
-from app.services.sizes import normalize_sizes
+from app.services.sizes import normalize_sizes, size_sort_key
 
 
 @dataclass(slots=True)
 class ProductCard:
     product: Product
     source_count: int
-    lowest_price: Decimal | None
+    price_min: Decimal | None
+    price_max: Decimal | None
     currency: str | None
     last_scraped_at: datetime | None
     image_url: str | None
@@ -69,11 +71,21 @@ class ProductSourceRow:
 
 
 @dataclass(slots=True)
+class ProductSizePrice:
+    size: str
+    price: Decimal
+    currency: str | None
+    source_slug: str
+
+
+@dataclass(slots=True)
 class ProductDetail:
     product: Product
     sources: list[ProductSourceView]
     sizes: list[str]
-    lowest_price: Decimal | None
+    price_min: Decimal | None
+    price_max: Decimal | None
+    size_prices: list[ProductSizePrice]
     currency: str | None
     last_scraped_at: datetime | None
     image_url: str | None
@@ -105,18 +117,28 @@ class ProductRepository:
                 col(Product.manufacturer_id) == col(Manufacturer.id),
             )
         )
+        available = or_(
+            col(ProductSource.availability).is_(None),
+            col(ProductSource.availability) != "out_of_stock",
+        )
         statement = (
             select(
                 Product,
                 func.count(col(ProductSource.id)),
                 func.min(
                     case(
+                        (available, col(ProductSource.price)),
+                        else_=None,
+                    )
+                ),
+                func.max(
+                    case(
                         (
-                            or_(
-                                col(ProductSource.availability).is_(None),
-                                col(ProductSource.availability) != "out_of_stock",
+                            available,
+                            func.coalesce(
+                                col(ProductSource.price_max),
+                                col(ProductSource.price),
                             ),
-                            col(ProductSource.price),
                         ),
                         else_=None,
                     )
@@ -165,12 +187,13 @@ class ProductRepository:
             ProductCard(
                 product=row[0],
                 source_count=row[1] or 0,
-                lowest_price=row[2],
-                currency=row[3],
-                last_scraped_at=row[4],
-                image_url=row[0].image_url or row[5],
-                manufacturer=row[6],
-                category=row[7],
+                price_min=row[2],
+                price_max=row[3],
+                currency=row[4],
+                last_scraped_at=row[5],
+                image_url=row[0].image_url or row[6],
+                manufacturer=row[7],
+                category=row[8],
             )
             for row in rows
         ]
@@ -223,11 +246,19 @@ class ProductRepository:
             for size in (source.link.sizes or [])
             if isinstance(size, str) and size.strip()
         )
-        prices = [
-            source.link.price
+        available_sources = [
+            source
             for source in sources
             if source.link.price is not None
             and source.link.availability != "out_of_stock"
+        ]
+        prices = [source.link.price for source in available_sources]
+        max_prices = [
+            source.link.price_max
+            if source.link.price_max is not None
+            else source.link.price
+            for source in available_sources
+            if source.link.price is not None
         ]
         scraped_times = [
             source.link.last_scraped_at
@@ -238,16 +269,28 @@ class ProductRepository:
             (source.link.image_url for source in sources if source.link.image_url),
             None,
         )
+        currency = next(
+            (
+                source.link.currency
+                for source in available_sources
+                if source.link.currency
+            ),
+            None,
+        )
+        if currency is None:
+            currency = next(
+                (source.link.currency for source in sources if source.link.currency),
+                None,
+            )
 
         return ProductDetail(
             product=product,
             sources=sources,
             sizes=sizes,
-            lowest_price=min(prices) if prices else None,
-            currency=next(
-                (source.link.currency for source in sources if source.link.currency),
-                None,
-            ),
+            price_min=min(prices) if prices else None,
+            price_max=max(max_prices) if max_prices else None,
+            size_prices=_size_prices(sources),
+            currency=currency,
             last_scraped_at=max(scraped_times) if scraped_times else None,
             image_url=image_url,
             manufacturer=self.get_manufacturer(product.manufacturer_id),
@@ -510,9 +553,11 @@ class ProductRepository:
         link.title = scraped.title
         link.image_url = scraped.image_url
         link.price = scraped.price
+        link.price_max = scraped.price_max
         link.currency = scraped.currency
         link.availability = scraped.availability
         link.sizes = normalize_sizes(scraped.sizes)
+        link.variants = variant_records(scraped.variants)
         link.raw_data = scraped.raw_data
         link.last_scraped_at = scraped_at
         link.last_error = None
@@ -529,6 +574,52 @@ class ProductRepository:
         link.last_error = error
         link.updated_at = updated_at
         self.session.add(link)
+
+
+def _size_prices(sources: list[ProductSourceView]) -> list[ProductSizePrice]:
+    best: dict[str, tuple[Decimal, str | None, str]] = {}
+    for source in sources:
+        if source.link.availability == "out_of_stock":
+            continue
+        for variant in source.link.variants or []:
+            if not isinstance(variant, dict):
+                continue
+            size = variant.get("size")
+            price = _to_decimal(variant.get("price"))
+            if not isinstance(size, str) or not size or price is None:
+                continue
+            if variant.get("availability") == "out_of_stock":
+                continue
+            current = best.get(size)
+            if current is None or price < current[0]:
+                currency = variant.get("currency")
+                best[size] = (
+                    price,
+                    currency if isinstance(currency, str) else source.link.currency,
+                    source.source.slug,
+                )
+    return [
+        ProductSizePrice(
+            size=size,
+            price=price,
+            currency=currency,
+            source_slug=source_slug,
+        )
+        for size, (price, currency, source_slug) in sorted(
+            best.items(),
+            key=lambda item: size_sort_key(item[0]),
+        )
+    ]
+
+
+def _to_decimal(value: Any) -> Decimal | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        result = Decimal(str(value))
+    except (InvalidOperation, ValueError):
+        return None
+    return result if result.is_finite() else None
 
 
 def _clean_optional(value: str | None) -> str | None:
