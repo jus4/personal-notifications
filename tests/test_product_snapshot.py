@@ -101,7 +101,7 @@ def test_export_product_snapshot_round_trip(
 
     snapshot = export_product_snapshot(session, source_slug=SOURCE_SLUG)
 
-    assert snapshot.schema_version == 4
+    assert snapshot.schema_version == 5
     assert snapshot.sources[0].slug == SOURCE_SLUG
     assert snapshot.manufacturers[0].slug == "la-sportiva"
     assert snapshot.categories[0].slug == "climbing-shoes"
@@ -263,7 +263,7 @@ def test_export_and_ingest_multi_source_snapshot(session: Session) -> None:
         source_slugs=[SOURCE_SLUG, "varuste"],
     )
 
-    assert snapshot.schema_version == 4
+    assert snapshot.schema_version == 5
     assert {source.slug for source in snapshot.sources} == {
         SOURCE_SLUG,
         "varuste",

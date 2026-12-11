@@ -30,9 +30,7 @@ PRODUCT_GROUP: dict[str, Any] = {
             "sku": "LASPORTIVAZFCS013W00Y00-40",
             "gtin": "8058428097708",
             "size": "40",
-            "image": (
-                "https://epictv.com/media/catalog/product/2/0/20g_000100_40.jpg"
-            ),
+            "image": ("https://epictv.com/media/catalog/product/2/0/20g_000100_40.jpg"),
             "offers": {
                 "@type": "Offer",
                 "url": (
@@ -50,9 +48,7 @@ PRODUCT_GROUP: dict[str, Any] = {
             "sku": "LASPORTIVAZFCS013W00Y00-41",
             "gtin": "8058428097715",
             "size": "41",
-            "image": (
-                "https://epictv.com/media/catalog/product/2/0/20g_000100_41.jpg"
-            ),
+            "image": ("https://epictv.com/media/catalog/product/2/0/20g_000100_41.jpg"),
             "offers": {
                 "@type": "Offer",
                 "url": (
@@ -64,6 +60,116 @@ PRODUCT_GROUP: dict[str, Any] = {
                 "availability": "https://schema.org/OutOfStock",
             },
         },
+    ],
+}
+
+
+ROPE_URL = "https://epictv.com/eu/mammut-9-8-crag-classic-rope-climbing-rope"
+
+ROPE_VARIANT_DATA: list[tuple[str, str, float, str, str, str]] = [
+    (
+        "40 m",
+        "Orange/White",
+        84.90,
+        "OutOfStock",
+        "MAMMUT2010-04270-01176-1040",
+        "7619876558831",
+    ),
+    (
+        "50 m",
+        "Orange/White",
+        101.90,
+        "InStock",
+        "MAMMUT2010-04270-01176-1050",
+        "7619876558848",
+    ),
+    (
+        "60 m",
+        "Orange/White",
+        124.90,
+        "InStock",
+        "MAMMUT2010-04270-01176-1060",
+        "7619876558862",
+    ),
+    (
+        "70 m",
+        "Orange/White",
+        146.90,
+        "InStock",
+        "MAMMUT2010-04270-01176-1070",
+        "7619876558886",
+    ),
+    (
+        "80 m",
+        "Orange/White",
+        164.90,
+        "InStock",
+        "MAMMUT2010-04270-01176-1080",
+        "7619876558909",
+    ),
+    (
+        "50 m",
+        "Ice Mint/White",
+        101.90,
+        "InStock",
+        "MAMMUT2010-04270-01283-1050",
+        "7619876558855",
+    ),
+    (
+        "60 m",
+        "Ice Mint/White",
+        124.90,
+        "InStock",
+        "MAMMUT2010-04270-01283-1060",
+        "7619876558879",
+    ),
+    (
+        "70 m",
+        "Ice Mint/White",
+        146.90,
+        "InStock",
+        "MAMMUT2010-04270-01283-1070",
+        "7619876558893",
+    ),
+    (
+        "80 m",
+        "Ice Mint/White",
+        164.90,
+        "InStock",
+        "MAMMUT2010-04270-01283-1080",
+        "7619876558916",
+    ),
+]
+
+ROPE_GROUP: dict[str, Any] = {
+    "@context": "https://schema.org/",
+    "@type": "ProductGroup",
+    "name": "Mammut 9.8 Crag Classic Rope climbing rope",
+    "url": ROPE_URL,
+    "productGroupID": "MAMMUT2010-04270",
+    "brand": {"@type": "Brand", "name": "Mammut"},
+    "image": (
+        "https://epictv.com/media/catalog/product/m/a/"
+        "mammut-crag-classic-ice_mint_white_3.jpg"
+    ),
+    "variesBy": ["lunghezza", "https://schema.org/color"],
+    "hasVariant": [
+        {
+            "@type": "Product",
+            "name": f"Mammut Crag {length} {color}",
+            "sku": sku,
+            "gtin": gtin,
+            "lunghezza": length,
+            "color": color,
+            "offers": {
+                "@type": "Offer",
+                "url": f"{ROPE_URL}?lunghezza={length}&Color={color}",
+                "priceCurrency": "EUR",
+                "price": price,
+                "availability": f"https://schema.org/{availability}",
+            },
+        }
+        for length, color, price, availability, sku, gtin in ROPE_VARIANT_DATA
     ],
 }
 
@@ -197,6 +303,49 @@ def test_parse_maps_epictv_product() -> None:
     }
 
 
+def test_parse_extracts_rope_lengths_colours_and_prices() -> None:
+    product = epictv.EpictvProductAdapter.parse(_html(ROPE_GROUP), ROPE_URL)
+
+    assert product is not None
+    assert product.external_id == "MAMMUT2010-04270"
+    assert product.title == "Mammut 9.8 Crag Classic Rope climbing rope"
+    assert product.price == Decimal("101.90")
+    assert product.price_max == Decimal("164.90")
+    assert product.currency == "EUR"
+    assert product.sizes == ["40 m", "50 m", "60 m", "70 m", "80 m"]
+    assert len(product.variants) == 9
+    assert {
+        (variant.size, variant.color, variant.price, variant.availability)
+        for variant in product.variants
+    } == {
+        (
+            length,
+            color,
+            Decimal(f"{price:.2f}"),
+            "out_of_stock" if availability == "OutOfStock" else "in_stock",
+        )
+        for length, color, price, availability, _, _ in ROPE_VARIANT_DATA
+    }
+    out_of_stock = next(
+        variant
+        for variant in product.variants
+        if variant.size == "40 m" and variant.color == "Orange/White"
+    )
+    assert out_of_stock.availability == "out_of_stock"
+    assert out_of_stock.price == Decimal("84.90")
+
+    assert product.raw_data is not None
+    first = product.raw_data["variants"][0]
+    assert first["size"] == "40 m"
+    assert first["color"] == "Orange/White"
+    assert first["sku"] == "MAMMUT2010-04270-01176-1040"
+    assert first["gtin"] == "7619876558831"
+    assert first["price"] == 84.9
+    assert first["currency"] == "EUR"
+    assert first["availability"] == "out_of_stock"
+    assert "lunghezza=40 m" in first["offer_url"]
+
+
 def test_parse_ignores_cheaper_out_of_stock_variants() -> None:
     group = copy.deepcopy(PRODUCT_GROUP)
     group["hasVariant"][1]["offers"]["price"] = 99.00
@@ -249,10 +398,7 @@ def test_parse_supports_single_product_and_offer_list() -> None:
 
 
 def test_parse_skips_malformed_json_ld() -> None:
-    html = (
-        '<script type="application/ld+json">not json</script>'
-        + _html(PRODUCT_GROUP)
-    )
+    html = '<script type="application/ld+json">not json</script>' + _html(PRODUCT_GROUP)
 
     product = epictv.EpictvProductAdapter.parse(html, PRODUCT_URL)
 
@@ -298,9 +444,7 @@ def test_fetch_uses_shared_curl_cffi_session(
 
     products = asyncio.run(epictv.EpictvProductAdapter().fetch(_make_source(), ""))
 
-    assert [product.external_id for product in products] == [
-        "LASPORTIVA20G000100"
-    ]
+    assert [product.external_id for product in products] == ["LASPORTIVA20G000100"]
     assert seen["url"] == PRODUCT_URL
     assert seen["session"] == "session"
     assert seen["profile"].client == "curl_cffi"
@@ -317,16 +461,12 @@ def test_fetch_raises_when_product_data_is_missing(
     _patch_fetch(monkeypatch, "<html></html>")
 
     with pytest.raises(ValueError, match="Could not find product data"):
-        asyncio.run(
-            epictv.EpictvProductAdapter().fetch(_make_source(), PRODUCT_URL)
-        )
+        asyncio.run(epictv.EpictvProductAdapter().fetch(_make_source(), PRODUCT_URL))
 
 
 def test_fetch_requires_a_url() -> None:
     with pytest.raises(ValueError, match="no URL configured"):
-        asyncio.run(
-            epictv.EpictvProductAdapter().fetch(_make_source(url=""), "")
-        )
+        asyncio.run(epictv.EpictvProductAdapter().fetch(_make_source(url=""), ""))
 
 
 def test_epictv_adapter_is_registered() -> None:

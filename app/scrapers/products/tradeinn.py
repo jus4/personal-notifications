@@ -243,6 +243,7 @@ def _scraped_variants(
         result.append(
             ScrapedVariant(
                 size=normalize_size(size, system="EU") or size,
+                color=_as_str(variant.get("color")),
                 price=_to_decimal(offer.get("price")),
                 currency=(
                     variant_currency.upper()

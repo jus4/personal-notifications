@@ -1,7 +1,9 @@
 import asyncio
+import json
 from contextlib import asynccontextmanager
 from decimal import Decimal
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -11,6 +13,7 @@ from app.scrapers.products import varuste
 from app.scrapers.registry import PRODUCT_ADAPTERS
 
 PRODUCT_URL = "https://varuste.net/p85496/la-sportiva-solution"
+ROPE_URL = "https://varuste.net/p96679/mammut-9-8-crag-classic-rope"
 PRODUCT_HTML = """
 <!doctype html>
 <html>
@@ -95,6 +98,83 @@ PRODUCT_HTML = """
 """
 
 
+ROPE_HTML = """
+<!doctype html>
+<html>
+  <head>
+    <meta itemprop="price" content="92.28">
+    <meta itemprop="priceCurrency" content="EUR">
+    <link itemprop="availability" href="https://schema.org/InStock">
+  </head>
+  <body>
+    <h1 itemprop="name">Mammut 9.8 Crag Classic Rope</h1>
+    <input name="_tuoteid" type="hidden" value="96679">
+    <form id="lomake">
+      <div class="property_selection">
+        <div class="property_type_name"><strong>Väri</strong></div>
+        <input name="_omin[]" type="hidden" value="">
+        <div class="select_option js_select_option ddownlistitem"
+             data-option-key="309482">
+          <div id="property_name_309482">Ice Mint-White<br>
+            <small class="property_price_info_309482"></small>
+          </div>
+        </div>
+        <div class="select_option js_select_option ddownlistitem"
+             data-option-key="309483">
+          <div id="property_name_309483">Orange-White<br>
+            <small class="property_price_info_309483"></small>
+          </div>
+        </div>
+        <div class="select_option js_select_option ddownlistitem"
+             data-option-key="323791">
+          <div id="property_name_323791">Vibrant Orange-White (Classic Duodess)<br>
+            <small class="property_price_info_323791">+45,00 €</small>
+          </div>
+        </div>
+      </div>
+
+      <div class="property_selection">
+        <div class="property_type_name"><strong>Koko</strong></div>
+        <input name="_omin[]" type="hidden" value="">
+        <div class="select_option js_select_option ddownlistitem"
+             data-option-key="253035">
+          <div id="property_name_253035">50 m<br>
+            <small class="property_price_info_253035"></small>
+          </div>
+        </div>
+        <div class="select_option js_select_option ddownlistitem"
+             data-option-key="171439">
+          <div id="property_name_171439">60 m<br>
+            <small class="property_price_info_171439">+15,00 €</small>
+          </div>
+        </div>
+        <div class="select_option js_select_option ddownlistitem"
+             data-option-key="171440">
+          <div id="property_name_171440">70 m<br>
+            <small class="property_price_info_171440">+30,00 €</small>
+          </div>
+        </div>
+        <div class="select_option js_select_option ddownlistitem"
+             data-option-key="253037">
+          <div id="property_name_253037">80 m<br>
+            <small class="property_price_info_253037">+45,00 €</small>
+          </div>
+        </div>
+      </div>
+    </form>
+  </body>
+</html>
+"""
+
+
+def _unavailable_script(*keys: str) -> str:
+    return "".join(
+        f'$(".ominaisuusvapaana__{key}_tile").toggleClass('
+        "'property_value_unavailable', true);"
+        for key in keys
+    )
+
+
 def _make_source(url: str = PRODUCT_URL) -> Source:
     return Source(
         slug="varuste",
@@ -118,8 +198,10 @@ def _profile() -> ResolvedHttpProfile:
 def _patch_fetch(
     monkeypatch: pytest.MonkeyPatch,
     html: str,
+    *,
+    availability_scripts: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    seen: dict[str, Any] = {}
+    seen: dict[str, Any] = {"urls": [], "availability_requests": []}
     profile = _profile()
 
     @asynccontextmanager
@@ -132,6 +214,15 @@ def _patch_fetch(
         yield "session"
 
     async def fake_fetch_text(url: str, **kwargs: Any) -> str:
+        seen["urls"].append(url)
+        if "/ajax/vapaana.php" in url:
+            query = parse_qs(urlsplit(url).query)
+            product_id = query.get("products[0][_id]", [""])[0]
+            size_key = query.get("products[0][_omin][]", [""])[0]
+            seen["availability_requests"].append((product_id, size_key))
+            script = (availability_scripts or {}).get(size_key, "")
+            return json.dumps({product_id: {"script": script}})
+
         seen["url"] = url
         seen["session"] = kwargs.get("session")
         seen["fetch_profile"] = kwargs.get("profile")
@@ -164,7 +255,14 @@ def test_parse_maps_varuste_product() -> None:
     assert product.url == PRODUCT_URL
     assert product.price == Decimal("139.90")
     assert product.price_max == Decimal("139.90")
-    assert product.variants == []
+    assert [
+        (variant.size, variant.color, variant.price) for variant in product.variants
+    ] == [
+        ("34", "White / Yellow", Decimal("139.90")),
+        ("34.5", "White / Yellow", Decimal("139.90")),
+        ("35", "White / Yellow", Decimal("139.90")),
+    ]
+    assert all(variant.availability == "in_stock" for variant in product.variants)
     assert product.currency == "EUR"
     assert product.availability == "in_stock"
     assert product.image_url == (
@@ -176,9 +274,36 @@ def test_parse_maps_varuste_product() -> None:
         "currency": "EUR",
         "product_id": "85496",
         "variants": [
-            {"size": "34", "property_value_id": "35985"},
-            {"size": "34.5", "property_value_id": "38923"},
-            {"size": "35", "property_value_id": "38406"},
+            {
+                "size": "34",
+                "property_value_id": "35985",
+                "size_option_key": "35985",
+                "color": "White / Yellow",
+                "color_id": "145576",
+                "color_option_key": "145576",
+                "price": 139.9,
+                "availability": "in_stock",
+            },
+            {
+                "size": "34.5",
+                "property_value_id": "38923",
+                "size_option_key": "38923",
+                "color": "White / Yellow",
+                "color_id": "145576",
+                "color_option_key": "145576",
+                "price": 139.9,
+                "availability": "in_stock",
+            },
+            {
+                "size": "35",
+                "property_value_id": "38406",
+                "size_option_key": "38406",
+                "color": "White / Yellow",
+                "color_id": "145576",
+                "color_option_key": "145576",
+                "price": 139.9,
+                "availability": "in_stock",
+            },
         ],
         "brand": "La Sportiva",
         "color": "White / Yellow",
@@ -211,6 +336,77 @@ def test_parse_normalizes_eu_prefixed_sizes() -> None:
 
     assert product is not None
     assert product.sizes == ["36", "36.5", "45"]
+
+
+def test_parse_extracts_rope_lengths_and_colour_prices() -> None:
+    product = varuste.VarusteProductAdapter.parse(ROPE_HTML, ROPE_URL)
+
+    assert product is not None
+    assert product.sizes == ["50 m", "60 m", "70 m", "80 m"]
+    assert product.price == Decimal("92.28")
+    assert product.price_max == Decimal("182.28")
+    assert len(product.variants) == 12
+    prices = {
+        (variant.size, variant.color): variant.price for variant in product.variants
+    }
+    assert prices[("50 m", "Ice Mint-White")] == Decimal("92.28")
+    assert prices[("60 m", "Orange-White")] == Decimal("107.28")
+    assert prices[("60 m", "Vibrant Orange-White (Classic Duodess)")] == Decimal(
+        "152.28"
+    )
+    assert prices[("80 m", "Vibrant Orange-White (Classic Duodess)")] == Decimal(
+        "182.28"
+    )
+    assert product.raw_data is not None
+    assert product.raw_data["color"] == "Ice Mint-White"
+    assert product.raw_data["color_id"] == "309482"
+
+
+def test_fetch_applies_rope_size_availability(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scripts = {
+        "253035": _unavailable_script("309483", "323791"),
+        "171439": "",
+        "171440": _unavailable_script("323791"),
+        "253037": "",
+    }
+    seen = _patch_fetch(
+        monkeypatch,
+        ROPE_HTML,
+        availability_scripts=scripts,
+    )
+
+    products = asyncio.run(
+        varuste.VarusteProductAdapter().fetch(_make_source(ROPE_URL), "")
+    )
+
+    product = products[0]
+    availability = {
+        (variant.size, variant.color): variant.availability
+        for variant in product.variants
+    }
+    assert availability[("50 m", "Ice Mint-White")] == "in_stock"
+    assert availability[("50 m", "Orange-White")] == "out_of_stock"
+    assert availability[("50 m", "Vibrant Orange-White (Classic Duodess)")] == (
+        "out_of_stock"
+    )
+    assert availability[("60 m", "Orange-White")] == "in_stock"
+    assert availability[("70 m", "Orange-White")] == "in_stock"
+    assert (
+        availability[("70 m", "Vibrant Orange-White (Classic Duodess)")]
+        == "out_of_stock"
+    )
+    assert availability[("80 m", "Orange-White")] == "in_stock"
+    assert product.availability == "in_stock"
+    assert product.price == Decimal("92.28")
+    assert product.price_max == Decimal("182.28")
+    assert seen["availability_requests"] == [
+        ("96679", "253035"),
+        ("96679", "171439"),
+        ("96679", "171440"),
+        ("96679", "253037"),
+    ]
 
 
 def test_parse_maps_out_of_stock_product() -> None:
@@ -294,9 +490,7 @@ def test_fetch_raises_when_product_data_is_missing(
     _patch_fetch(monkeypatch, "<html></html>")
 
     with pytest.raises(ValueError, match="Could not find product data"):
-        asyncio.run(
-            varuste.VarusteProductAdapter().fetch(_make_source(), PRODUCT_URL)
-        )
+        asyncio.run(varuste.VarusteProductAdapter().fetch(_make_source(), PRODUCT_URL))
 
 
 def test_fetch_requires_a_url() -> None:

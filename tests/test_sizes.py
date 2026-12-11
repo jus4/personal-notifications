@@ -56,6 +56,10 @@ def test_normalize_sizes_skips_empty_values() -> None:
     assert normalize_sizes(["", "  ", "40", None]) == ["40"]
 
 
+def test_normalize_sizes_orders_rope_lengths_numerically() -> None:
+    assert normalize_sizes(["100 m", "70 m", "50 m"]) == ["50 m", "70 m", "100 m"]
+
+
 @pytest.mark.parametrize(
     "value",
     ["EU 36", "36 1/2", "34,5", "34.3", "UK 3.5"],

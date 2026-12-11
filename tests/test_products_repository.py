@@ -7,6 +7,7 @@ from sqlmodel import Session, select
 from app.models.category import Category
 from app.models.manufacturer import Manufacturer
 from app.models.product import Product
+from app.models.product_attribute import ProductAttribute
 from app.models.product_source import ProductSource
 from app.models.source import Source
 from app.scrapers.base import ScrapedProduct, ScrapedVariant
@@ -405,3 +406,141 @@ def test_create_product_rejects_unknown_category(session: Session) -> None:
             title="Solution",
             category_id=999,
         )
+
+
+def test_update_product_classification_creates_manufacturer_and_category(
+    session: Session,
+) -> None:
+    repository = ProductRepository(session)
+    product = repository.create_product(title="Mammut Crag Classic Rope")
+    category = Category(name="Ropes", slug="ropes")
+    session.add(category)
+    session.commit()
+    session.refresh(category)
+
+    updated = repository.update_product_classification(
+        product.id or 0,
+        manufacturer_name="  Mammut  ",
+        category_id=category.id,
+    )
+
+    assert updated.manufacturer_id is not None
+    assert updated.category_id == category.id
+    manufacturer = session.get(Manufacturer, updated.manufacturer_id)
+    assert manufacturer is not None
+    assert (manufacturer.name, manufacturer.slug) == ("Mammut", "mammut")
+
+
+def test_update_product_classification_reuses_manufacturer_case_insensitively(
+    session: Session,
+) -> None:
+    repository = ProductRepository(session)
+    existing = Manufacturer(name="Mammut", slug="mammut")
+    session.add(existing)
+    session.commit()
+    session.refresh(existing)
+    product = repository.create_product(title="Mammut Crag")
+
+    updated = repository.update_product_classification(
+        product.id or 0,
+        manufacturer_name="mammut",
+        category_id=None,
+    )
+
+    assert updated.manufacturer_id == existing.id
+    assert len(session.exec(select(Manufacturer)).all()) == 1
+
+
+def test_update_product_classification_generates_unique_slug(session: Session) -> None:
+    repository = ProductRepository(session)
+    session.add(Manufacturer(name="Mammut", slug="mammut"))
+    session.commit()
+    product = repository.create_product(title="Mammut Crag")
+
+    updated = repository.update_product_classification(
+        product.id or 0,
+        manufacturer_name="Mammut!",
+        category_id=None,
+    )
+
+    manufacturer = session.get(Manufacturer, updated.manufacturer_id)
+    assert manufacturer is not None
+    assert (manufacturer.name, manufacturer.slug) == ("Mammut!", "mammut-2")
+
+
+def test_update_product_classification_can_clear_fields(session: Session) -> None:
+    repository = ProductRepository(session)
+    manufacturer = Manufacturer(name="Mammut", slug="mammut")
+    category = Category(name="Ropes", slug="ropes")
+    session.add(manufacturer)
+    session.add(category)
+    session.commit()
+    session.refresh(manufacturer)
+    session.refresh(category)
+    product = repository.create_product(
+        title="Mammut Crag",
+        manufacturer_id=manufacturer.id,
+        category_id=category.id,
+    )
+
+    updated = repository.update_product_classification(
+        product.id or 0,
+        manufacturer_name="",
+        category_id=None,
+    )
+
+    assert updated.manufacturer_id is None
+    assert updated.category_id is None
+
+
+def test_update_product_classification_rejects_unknown_category(
+    session: Session,
+) -> None:
+    repository = ProductRepository(session)
+    product = repository.create_product(title="Mammut Crag")
+
+    with pytest.raises(ValueError, match="Category not found"):
+        repository.update_product_classification(
+            product.id or 0,
+            manufacturer_name="Mammut",
+            category_id=999,
+        )
+
+
+def test_update_product_classification_rebuilds_attributes(
+    session: Session,
+) -> None:
+    repository = ProductRepository(session)
+    shop = _shop(session)
+    category = Category(name="Ropes", slug="ropes")
+    session.add(category)
+    session.commit()
+    session.refresh(category)
+    product = repository.create_product(title="Beal Rope 80 m")
+    link = repository.add_product_source(
+        product_id=product.id or 0,
+        source_id=shop.id or 0,
+        url="https://example.test/beal-80",
+    )
+    repository.update_scraped_source(
+        link,
+        ScrapedProduct(
+            external_id="beal-80",
+            title="Beal Rope 80 m",
+            price=Decimal("120.00"),
+            currency="EUR",
+            availability="in_stock",
+        ),
+        scraped_at=link.created_at,
+    )
+    session.commit()
+    assert session.exec(select(ProductAttribute)).all() == []
+
+    repository.update_product_classification(
+        product.id or 0,
+        manufacturer_name="Beal",
+        category_id=category.id,
+    )
+
+    attributes = session.exec(select(ProductAttribute)).all()
+    assert [(item.kind, item.value) for item in attributes] == [("length", "80")]

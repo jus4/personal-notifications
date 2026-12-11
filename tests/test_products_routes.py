@@ -115,6 +115,71 @@ def test_product_detail_shows_sizes_under_each_shop(
     assert "41" in response.text
 
 
+def test_update_product_details_creates_manufacturer_and_applies_category(
+    authenticated_client: TestClient,
+    session: Session,
+) -> None:
+    repository = ProductRepository(session)
+    product = repository.create_product(title="Mammut Crag Classic Rope")
+    category = Category(name="Ropes", slug="ropes")
+    session.add(category)
+    session.commit()
+    session.refresh(category)
+
+    response = authenticated_client.post(
+        f"/products/{product.id}/details",
+        data={
+            "manufacturer_name": "Mammut",
+            "category_id": str(category.id),
+        },
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 303
+    assert response.headers["location"] == f"/products/{product.id}"
+
+    session.expire_all()
+    updated = session.get(Product, product.id)
+    assert updated is not None
+    manufacturer = session.get(Manufacturer, updated.manufacturer_id)
+    assert manufacturer is not None
+    assert manufacturer.name == "Mammut"
+    assert updated.category_id == category.id
+
+    detail = authenticated_client.get(f"/products/{product.id}")
+    assert detail.status_code == 200
+    assert 'name="manufacturer_name"' in detail.text
+    assert 'value="Mammut"' in detail.text
+    assert "Save details" in detail.text
+    assert "Ropes" in detail.text
+
+
+def test_update_product_details_requires_authentication(client: TestClient) -> None:
+    response = client.post(
+        "/products/1/details",
+        data={"manufacturer_name": "Mammut", "category_id": ""},
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 303
+    assert response.headers["location"] == "/login"
+
+
+def test_update_product_details_rejects_unknown_category(
+    authenticated_client: TestClient,
+    session: Session,
+) -> None:
+    product = ProductRepository(session).create_product(title="Mammut Crag")
+
+    response = authenticated_client.post(
+        f"/products/{product.id}/details",
+        data={"manufacturer_name": "Mammut", "category_id": "9999"},
+    )
+
+    assert response.status_code == 400
+    assert "Category not found" in response.text
+
+
 def test_duplicate_product_source_returns_error(
     authenticated_client: TestClient,
     session: Session,

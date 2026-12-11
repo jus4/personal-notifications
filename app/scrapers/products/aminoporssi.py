@@ -180,13 +180,17 @@ def _scraped_variants(
     variants: list[Any],
 ) -> list[ScrapedVariant]:
     size_index: int | None = None
+    color_index: int | None = None
     for index, option in enumerate(options):
         if not isinstance(option, dict):
             continue
         name = _as_str(option.get("name"))
-        if name is not None and _is_size_option(name):
+        if name is None:
+            continue
+        if size_index is None and _is_size_option(name):
             size_index = index
-            break
+        if color_index is None and _is_color_option(name):
+            color_index = index
     if size_index is None:
         return []
 
@@ -196,8 +200,15 @@ def _scraped_variants(
             continue
         values = variant.get("options")
         size = None
+        color = None
         if isinstance(values, list) and size_index < len(values):
             size = _as_str(values[size_index])
+        if (
+            color_index is not None
+            and isinstance(values, list)
+            and color_index < len(values)
+        ):
+            color = _as_str(values[color_index])
         if size is None:
             size = _as_str(variant.get("title"))
         if size is None:
@@ -214,6 +225,7 @@ def _scraped_variants(
         result.append(
             ScrapedVariant(
                 size=normalize_size(size, system="EU") or size,
+                color=color,
                 price=_price_from_cents(variant.get("price")),
                 currency=DEFAULT_CURRENCY,
                 availability=availability,
@@ -243,7 +255,12 @@ def _sizes(options: list[Any]) -> list[str]:
 
 def _is_size_option(name: str) -> bool:
     normalized = name.casefold()
-    return "koko" in normalized or "size" in normalized
+    return any(token in normalized for token in ("koko", "size", "pituus", "length"))
+
+
+def _is_color_option(name: str) -> bool:
+    normalized = name.casefold()
+    return any(token in normalized for token in ("väri", "vari", "color", "colour"))
 
 
 def _options(options: list[Any]) -> list[dict[str, Any]]:

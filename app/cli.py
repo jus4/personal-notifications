@@ -130,7 +130,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     backfill_parser = product_subparsers.add_parser(
         "backfill-variants",
-        help="Derive per-size variants and price ranges from stored raw data",
+        help="Rebuild per-size variants, price ranges, and the variant index",
     )
     backfill_parser.add_argument(
         "--apply",
@@ -325,11 +325,14 @@ def _backfill_product_variants(args: argparse.Namespace) -> int:
             return 1
 
     logger.info(
-        "Backfilled product variants%s: scanned=%s updated=%s skipped=%s",
+        "Backfilled product variants%s: scanned=%s updated=%s skipped=%s "
+        "variants_indexed=%s attributes_indexed=%s",
         " (dry run)" if report.dry_run else "",
         report.scanned,
         report.updated,
         report.skipped,
+        report.variants_indexed,
+        report.attributes_indexed,
     )
     return 0
 

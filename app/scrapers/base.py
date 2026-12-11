@@ -14,6 +14,7 @@ class ScrapedVariant(BaseModel):
     """A normalized, size-specific offer parsed from a shop product page."""
 
     size: str
+    color: str | None = None
     price: Decimal | None = None
     currency: str | None = None
     availability: ProductAvailability | None = None

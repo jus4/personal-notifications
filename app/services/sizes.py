@@ -54,6 +54,11 @@ _NUMBER_PARTS_RE = re.compile(
     r"(?:[.,](?P<decimal>\d+))?"
     r"(?:\s+(?P<numerator>\d+)\s*/\s*(?P<denominator>\d+))?$"
 )
+_NUMERIC_LENGTH_PREFIX_RE = re.compile(
+    r"^(?P<value>\d+(?:[.,]\d+)?)\s*"
+    r"(?:m|meter|meters|metre|metres|ft|feet|foot)\b",
+    re.IGNORECASE,
+)
 
 
 def normalize_size(value: str, *, system: SizeSystem | None = None) -> str | None:
@@ -116,6 +121,12 @@ def validate_sizes(values: Iterable[object]) -> list[str]:
 
 
 def size_sort_key(value: str) -> tuple[int, float, str]:
+    length_match = _NUMERIC_LENGTH_PREFIX_RE.match(value.strip())
+    if length_match is not None:
+        try:
+            return (0, float(length_match.group("value").replace(",", ".")), value)
+        except ValueError:
+            pass
     try:
         return (0, float(value), value)
     except ValueError:
