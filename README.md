@@ -156,11 +156,23 @@ curl -s http://localhost:8000/api/v1/products \
 | `GET` | `/api/v1/products/{id}` | Product detail |
 | `GET` | `/api/v1/products/{id}/sources` | Shop offers linked to a product |
 | `GET` | `/api/v1/product-categories` | Product categories with product counts |
+| `GET` | `/api/v1/product-filters` | Filter facets for a category |
 
 `GET /api/v1/products` accepts `page`, `per_page` (1-100, default 24), `q`
-(title search), `category` (category slug), and `manufacturer` (manufacturer
-slug). The response contains `items`, `total`, `page`, `per_page`, and `pages`.
-Prices are serialized as decimal strings.
+(title search), `category` (category slug), `manufacturer` (manufacturer
+slug), `length` (a normalized rope length such as `70` or `70 m`),
+`in_stock` (only products with an in-stock offer), and `sort` (`price` or
+`-price`). The response contains `items`, `total`, `page`, `per_page`, and
+`pages`. Prices are serialized as decimal strings.
+
+When `length` is set, each item includes a `matched` block with the cheapest
+in-stock offer for that length (`price_min`, `currency`, `source_slug`, `url`)
+and `available_lengths`, the product's in-stock lengths in numeric order.
+`sort=price` uses the matched variant price when a length filter is active,
+otherwise the product-wide minimum.
+
+`GET /api/v1/product-filters?category=ropes` returns facet values with counts:
+`length` (unit and values) and `manufacturer`.
 
 Product prices are exposed as `price_min` and `price_max`. Both are calculated
 from in-stock variants only: `price_min` is the cheapest available size at any
@@ -171,13 +183,13 @@ single price or its variants do not carry prices, `price_max` equals
 
 `GET /api/v1/products/{id}` includes the product's linked shop offers inline
 under `sources`. Each source includes its available `sizes`, normalized
-`variants` (with per-size `price`, `currency`, `availability`, and optional
-`list_price`), and its own `price_min`/`price_max`. The response also includes
-`size_prices`, the cheapest in-stock price for each canonical EU size across
-all shops. The top-level `sizes` union is kept for compatibility. Products
-without linked offers return `"sources": []`. The
-`GET /api/v1/products/{id}/sources` endpoint remains available when only the
-offers are needed.
+`variants` (with `kind`, `value`, `unit`, `label`, optional `color`, per-variant
+`price`, `currency`, `availability`, and optional `list_price`), and its own
+`price_min`/`price_max`. The response also includes `size_prices`, the cheapest
+in-stock price for each canonical EU size across all shops. The top-level `sizes`
+union is kept for compatibility. Products without linked offers return
+`"sources": []`. The `GET /api/v1/products/{id}/sources` endpoint remains
+available when only the offers are needed.
 
 Invalid, missing, or expired tokens return `401`. The frontend should request a
 new token and retry the request.
@@ -351,7 +363,9 @@ source. `raw_data` keeps the original scraped labels.
 
 Offers scraped before per-size pricing was introduced have empty `variants` and
 no `price_max`. The backfill command rebuilds both from the stored `raw_data`
-without re-scraping. It defaults to a dry run and only writes with `--apply`:
+without re-scraping. It also rebuilds the queryable variant and product-attribute
+index used by variant-aware filters. It defaults to a dry run and only writes
+with `--apply`:
 
 ```bash
 uv run python -m app.cli products backfill-variants
@@ -482,9 +496,19 @@ variant. Out-of-stock variants never contribute to either value. The normalized
 `variants` list keeps each size's price and availability so the API can compare
 shops per size.
 
+Variants are also written to `product_source_variants` for querying, and
+filterable product-level values such as rope lengths are written to
+`product_attributes`. Rope lengths are normalized to metres (`50 m`, `50m`,
+`164 ft`, and bare values under the `ropes` category all become length `50`).
+The JSONB `variants` column remains the adapter projection; the tables are the
+search index and are rebuilt by scraping, snapshot ingest, or
+`products backfill-variants`.
+
 The product UI supports:
 
 - creating canonical products with a title and optional image;
+- setting or creating a manufacturer and assigning a category from the product
+  detail page;
 - linking and unlinking shop product URLs;
 - viewing per-shop price ranges, sizes, availability, scrape times, and errors;
 - viewing the lowest linked price, the price range, and each shop's available

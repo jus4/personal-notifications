@@ -278,6 +278,11 @@ def test_product_detail_returns_summary_and_sizes(
     assert offer["variants"] == [
         {
             "size": "40",
+            "kind": "size",
+            "value": "40",
+            "unit": "EU",
+            "label": "40",
+            "color": None,
             "price": "99.90",
             "currency": "EUR",
             "availability": "in_stock",
@@ -285,6 +290,11 @@ def test_product_detail_returns_summary_and_sizes(
         },
         {
             "size": "41",
+            "kind": "size",
+            "value": "41",
+            "unit": "EU",
+            "label": "41",
+            "color": None,
             "price": "119.90",
             "currency": "EUR",
             "availability": "in_stock",

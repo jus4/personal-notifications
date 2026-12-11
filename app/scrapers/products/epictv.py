@@ -202,7 +202,7 @@ def _scraped_variants(
 ) -> list[ScrapedVariant]:
     result: list[ScrapedVariant] = []
     for variant in variants:
-        size = _as_str(variant.get("size"))
+        size = _variant_label(variant)
         if size is None:
             continue
         offer = _offer(variant)
@@ -210,6 +210,7 @@ def _scraped_variants(
         result.append(
             ScrapedVariant(
                 size=normalize_size(size, system="EU") or size,
+                color=_as_str(variant.get("color")),
                 price=_to_decimal(offer.get("price")),
                 currency=(
                     variant_currency.upper()
@@ -273,10 +274,18 @@ def _sizes(variants: list[dict[str, Any]]) -> list[str]:
     sizes = [
         size
         for variant in variants
-        for size in [_as_str(variant.get("size"))]
+        for size in [_variant_label(variant)]
         if size is not None
     ]
     return normalize_sizes(sizes, system="EU")
+
+
+def _variant_label(variant: dict[str, Any]) -> str | None:
+    for key in ("size", "lunghezza", "length"):
+        value = _as_str(variant.get(key))
+        if value is not None:
+            return value
+    return None
 
 
 def _variant_sku(variants: list[dict[str, Any]]) -> str | None:
@@ -307,9 +316,12 @@ def _variant_data(variants: list[dict[str, Any]]) -> list[dict[str, Any]]:
     result: list[dict[str, Any]] = []
     for variant in variants:
         entry: dict[str, Any] = {}
-        size = _as_str(variant.get("size"))
+        size = _variant_label(variant)
         if size is not None:
             entry["size"] = size
+        color = _as_str(variant.get("color"))
+        if color is not None:
+            entry["color"] = color
         sku = _as_str(variant.get("sku"))
         if sku is not None:
             entry["sku"] = sku

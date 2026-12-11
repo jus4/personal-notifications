@@ -16,6 +16,7 @@ from app.scrapers.base import (
     variant_records,
 )
 from app.services.sizes import SizeSystem, normalize_size
+from app.services.variant_index import sync_offer
 
 BARE_NUMBER_RE = re.compile(r"^\d+(?:[.,]\d+)?$")
 
@@ -25,6 +26,8 @@ class VariantBackfillReport:
     scanned: int = 0
     updated: int = 0
     skipped: int = 0
+    variants_indexed: int = 0
+    attributes_indexed: int = 0
     dry_run: bool = False
 
 
@@ -49,19 +52,22 @@ def backfill_product_variants(
         for link, source in session.exec(statement).all():
             report.scanned += 1
             variants = _variants_from_raw(source.adapter, link.raw_data or {})
-            if not variants:
+            if variants:
+                price, price_max = summarize_variants(
+                    variants,
+                    fallback_price=link.price,
+                )
+                link.variants = variant_records(variants)
+                link.price = price
+                link.price_max = price_max
+                session.add(link)
+                report.updated += 1
+            else:
                 report.skipped += 1
-                continue
 
-            price, price_max = summarize_variants(
-                variants,
-                fallback_price=link.price,
-            )
-            link.variants = variant_records(variants)
-            link.price = price
-            link.price_max = price_max
-            session.add(link)
-            report.updated += 1
+            indexed_variants, indexed_attributes = sync_offer(session, link)
+            report.variants_indexed += indexed_variants
+            report.attributes_indexed += indexed_attributes
 
         if dry_run:
             session.rollback()
@@ -82,7 +88,7 @@ def _variants_from_raw(
     if not isinstance(raw_variants, list):
         return []
 
-    if adapter in {"tradeinn_html", "epictv_html"}:
+    if adapter in {"tradeinn_html", "epictv_html", "varuste_html"}:
         return _simple_variants(raw_variants, raw_data, system="EU")
     if adapter == "hardloop_html":
         return _simple_variants(
@@ -121,6 +127,7 @@ def _simple_variants(
         result.append(
             ScrapedVariant(
                 size=normalize_size(size, system=system) or size,
+                color=_as_str(entry.get("color")),
                 price=_to_decimal(entry.get("price")),
                 currency=_as_str(entry.get("currency")) or default_currency,
                 availability=_availability(entry.get("availability")),
@@ -139,13 +146,17 @@ def _shopify_variants(
         return []
 
     size_index: int | None = None
+    color_index: int | None = None
     for index, option in enumerate(options):
         if not isinstance(option, dict):
             continue
         name = _as_str(option.get("name"))
-        if name is not None and _is_size_option(name):
+        if name is None:
+            continue
+        if size_index is None and _is_size_option(name):
             size_index = index
-            break
+        if color_index is None and _is_color_option(name):
+            color_index = index
     if size_index is None:
         return []
 
@@ -156,8 +167,15 @@ def _shopify_variants(
             continue
         values = variant.get("options")
         size = None
+        color = None
         if isinstance(values, list) and size_index < len(values):
             size = _as_str(values[size_index])
+        if (
+            color_index is not None
+            and isinstance(values, list)
+            and color_index < len(values)
+        ):
+            color = _as_str(values[color_index])
         if size is None:
             size = _as_str(variant.get("title"))
         if size is None:
@@ -174,6 +192,7 @@ def _shopify_variants(
         result.append(
             ScrapedVariant(
                 size=normalize_size(size, system="EU") or size,
+                color=color,
                 price=_to_decimal(variant.get("price")),
                 currency=default_currency,
                 availability=availability,
@@ -205,7 +224,12 @@ def _infer_size_system(raw_variants: list[Any]) -> SizeSystem:
 
 def _is_size_option(name: str) -> bool:
     normalized = name.casefold()
-    return "koko" in normalized or "size" in normalized
+    return any(token in normalized for token in ("koko", "size", "pituus", "length"))
+
+
+def _is_color_option(name: str) -> bool:
+    normalized = name.casefold()
+    return any(token in normalized for token in ("väri", "vari", "color", "colour"))
 
 
 def _availability(value: Any) -> ProductAvailability | None:

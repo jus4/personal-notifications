@@ -101,6 +101,65 @@
   </div>
 
   <div class="rounded-2xl border border-slate-800 bg-slate-900 p-4 sm:p-5">
+    <h2 class="text-sm font-semibold text-slate-200">Product details</h2>
+    <form
+      action="/products/{{ detail.product.id }}/details"
+      method="post"
+      class="mt-4 grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]"
+    >
+      <div>
+        <label for="manufacturer_name" class="block text-sm font-medium text-slate-300">
+          Manufacturer
+        </label>
+        <input
+          id="manufacturer_name"
+          name="manufacturer_name"
+          type="text"
+          list="manufacturer-options"
+          maxlength="255"
+          value="{{ detail.manufacturer.name if detail.manufacturer else '' }}"
+          placeholder="Mammut"
+          class="mt-2 block w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none transition focus:border-sky-500 focus:ring-2 focus:ring-sky-500/30"
+        />
+        <datalist id="manufacturer-options">
+          {% for manufacturer in manufacturers %}
+          <option value="{{ manufacturer.name }}"></option>
+          {% endfor %}
+        </datalist>
+        <p class="mt-1 text-xs text-slate-500">Type a new name to create a manufacturer.</p>
+      </div>
+      <div>
+        <label for="category_id" class="block text-sm font-medium text-slate-300">
+          Category
+        </label>
+        <select
+          id="category_id"
+          name="category_id"
+          class="mt-2 block w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none transition focus:border-sky-500 focus:ring-2 focus:ring-sky-500/30"
+        >
+          <option value="">— No category —</option>
+          {% for category in categories %}
+          <option
+            value="{{ category.id }}"
+            {% if detail.category and detail.category.id == category.id %}selected{% endif %}
+          >
+            {{ category.name }}
+          </option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="flex items-end">
+        <button
+          type="submit"
+          class="rounded-lg bg-emerald-600 px-4 py-2 font-medium text-white transition hover:bg-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/50"
+        >
+          Save details
+        </button>
+      </div>
+    </form>
+  </div>
+
+  <div class="rounded-2xl border border-slate-800 bg-slate-900 p-4 sm:p-5">
     <h2 class="text-sm font-semibold text-slate-200">Link a shop offer</h2>
     {% if shops %}
     <form

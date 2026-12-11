@@ -26,6 +26,16 @@ class CategoryRef(BaseModel):
     slug: str
 
 
+class ProductMatchedVariant(BaseModel):
+    kind: str
+    value: str
+    unit: str | None = None
+    price_min: Decimal | None = None
+    currency: str | None = None
+    source_slug: str | None = None
+    url: str | None = None
+
+
 class ProductListItem(BaseModel):
     id: int
     title: str
@@ -37,6 +47,8 @@ class ProductListItem(BaseModel):
     price_max: Decimal | None = None
     currency: str | None = None
     last_scraped_at: datetime | None = None
+    matched: ProductMatchedVariant | None = None
+    available_lengths: list[str] = Field(default_factory=list)
 
 
 class ProductListResponse(BaseModel):
@@ -54,6 +66,11 @@ class ProductSourceShop(BaseModel):
 
 class ProductVariantItem(BaseModel):
     size: str
+    kind: str | None = None
+    value: str | None = None
+    unit: str | None = None
+    label: str | None = None
+    color: str | None = None
     price: Decimal | None = None
     currency: str | None = None
     availability: str | None = None
@@ -116,3 +133,24 @@ class ProductCategoryItem(BaseModel):
 
 class ProductCategoriesResponse(BaseModel):
     items: list[ProductCategoryItem]
+
+
+class ProductFilterValue(BaseModel):
+    value: str
+    count: int
+
+
+class ProductFilterGroup(BaseModel):
+    unit: str | None = None
+    values: list[ProductFilterValue] = Field(default_factory=list)
+
+
+class ProductManufacturerFilter(BaseModel):
+    slug: str
+    name: str
+    count: int
+
+
+class ProductFiltersResponse(BaseModel):
+    length: ProductFilterGroup | None = None
+    manufacturer: list[ProductManufacturerFilter] = Field(default_factory=list)

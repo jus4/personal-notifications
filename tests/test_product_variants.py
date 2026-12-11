@@ -1,9 +1,10 @@
 from decimal import Decimal
 from typing import Any
 
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from app.models.product import Product
+from app.models.product_attribute import ProductAttribute
 from app.models.product_source import ProductSource
 from app.models.source import Source
 from app.services.product_variants import backfill_product_variants
@@ -181,3 +182,81 @@ def test_backfill_skips_unknown_adapters(session: Session) -> None:
     assert report.skipped == 1
     assert link.price == Decimal("99.00")
     assert link.variants == []
+
+
+def test_backfill_maps_varuste_variants(session: Session) -> None:
+    link = _seed_link(
+        session,
+        adapter="varuste_html",
+        price=Decimal("107.28"),
+        raw_data={
+            "currency": "EUR",
+            "variants": [
+                {
+                    "size": "60 m",
+                    "property_value_id": "171439",
+                    "color": "Ice Mint-White",
+                    "price": 107.28,
+                    "availability": "in_stock",
+                }
+            ],
+        },
+    )
+
+    backfill_product_variants(session, dry_run=False)
+    session.refresh(link)
+    attributes = session.exec(select(ProductAttribute)).all()
+
+    assert link.variants == [
+        {
+            "size": "60 m",
+            "color": "Ice Mint-White",
+            "price": "107.28",
+            "currency": "EUR",
+            "availability": "in_stock",
+            "kind": "length",
+            "value": "60",
+            "unit": "m",
+            "label": "60 m",
+        }
+    ]
+    assert [(item.kind, item.value) for item in attributes] == [("length", "60")]
+
+
+def test_backfill_keeps_colour_specific_length_availability(
+    session: Session,
+) -> None:
+    link = _seed_link(
+        session,
+        adapter="bergfreunde_html",
+        price=Decimal("113.36"),
+        raw_data={
+            "currency": "EUR",
+            "variants": [
+                {
+                    "size": "50 m",
+                    "color": "Red",
+                    "price": 113.36,
+                    "availability": "out_of_stock",
+                },
+                {
+                    "size": "50 m",
+                    "color": "Blue",
+                    "price": 113.36,
+                    "availability": "in_stock",
+                },
+            ],
+        },
+    )
+
+    backfill_product_variants(session, dry_run=False)
+    session.refresh(link)
+    attributes = session.exec(select(ProductAttribute)).all()
+
+    assert [(item["color"], item["availability"]) for item in link.variants] == [
+        ("Red", "out_of_stock"),
+        ("Blue", "in_stock"),
+    ]
+    assert link.variants[0]["kind"] == "length"
+    assert link.variants[0]["value"] == "50"
+    assert [(item.kind, item.value) for item in attributes] == [("length", "50")]

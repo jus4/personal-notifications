@@ -8,6 +8,7 @@ from app.api.v1.schemas import (
     ProductDetailResponse,
     ProductListItem,
     ProductListResponse,
+    ProductMatchedVariant,
     ProductSourceItem,
     ProductSourceShop,
     ProductSourcesResponse,
@@ -26,6 +27,7 @@ from app.services.products import (
     ProductRepository,
     ProductSourceView,
 )
+from app.services.variant_values import canonical_filter_value
 
 router = APIRouter(prefix="/products", tags=["api-products"])
 
@@ -41,13 +43,34 @@ def list_products(
     q: Annotated[str | None, Query(max_length=200)] = None,
     category: Annotated[str | None, Query(max_length=255)] = None,
     manufacturer: Annotated[str | None, Query(max_length=255)] = None,
+    length: Annotated[str | None, Query(max_length=32)] = None,
+    in_stock: Annotated[bool, Query()] = False,
+    sort: Annotated[str | None, Query(max_length=16)] = None,
 ) -> ProductListResponse:
+    variant_filters: dict[str, list[str]] | None = None
+    if length is not None:
+        normalized_length = canonical_filter_value("length", length)
+        if normalized_length is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid length filter",
+            )
+        variant_filters = {"length": [normalized_length]}
+    if sort not in {None, "price", "-price"}:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid sort value",
+        )
+
     result = ProductRepository(session).list_products(
         page=page,
         per_page=per_page,
         q=q.strip() if q else None,
         category_slug=category,
         manufacturer_slug=manufacturer,
+        variant_filters=variant_filters,
+        in_stock=in_stock,
+        sort=sort,
     )
     return ProductListResponse(
         items=[_list_item(card) for card in result.products],
@@ -114,6 +137,7 @@ def _category_ref(category: Category | None) -> CategoryRef | None:
 
 
 def _list_item(card: ProductCard) -> ProductListItem:
+    matched = card.matched
     return ProductListItem(
         id=card.product.id or 0,
         title=card.product.title,
@@ -125,6 +149,20 @@ def _list_item(card: ProductCard) -> ProductListItem:
         price_max=card.price_max,
         currency=card.currency,
         last_scraped_at=card.last_scraped_at,
+        matched=(
+            ProductMatchedVariant(
+                kind=matched.kind,
+                value=matched.value,
+                unit=matched.unit,
+                price_min=matched.price_min,
+                currency=matched.currency,
+                source_slug=matched.source_slug,
+                url=matched.url,
+            )
+            if matched is not None
+            else None
+        ),
+        available_lengths=card.available_lengths,
     )
 
 
@@ -179,13 +217,19 @@ def _source_item(source: ProductSourceView) -> ProductSourceItem:
         variants=[
             ProductVariantItem(
                 size=variant.get("size", ""),
+                kind=variant.get("kind"),
+                value=variant.get("value"),
+                unit=variant.get("unit"),
+                label=variant.get("label"),
+                color=variant.get("color"),
                 price=variant.get("price"),
                 currency=variant.get("currency"),
                 availability=variant.get("availability"),
                 list_price=variant.get("list_price"),
             )
             for variant in (source.link.variants or [])
-            if isinstance(variant, dict) and variant.get("size")
+            if isinstance(variant, dict)
+            and (variant.get("size") or variant.get("value"))
         ],
         last_scraped_at=source.link.last_scraped_at,
         last_error=source.link.last_error,

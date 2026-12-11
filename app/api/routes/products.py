@@ -51,6 +51,8 @@ def _detail_context(
     return {
         "detail": detail,
         "shops": repository.list_product_shops(),
+        "manufacturers": repository.list_manufacturers(),
+        "categories": repository.list_all_categories(),
         "error": error,
     }
 
@@ -164,6 +166,52 @@ def product_detail(
     if context is None:
         raise HTTPException(status_code=404, detail="Product not found")
     return templates.TemplateResponse(request, "product_detail.html", context)
+
+
+@router.post("/products/{product_id}/details", response_class=HTMLResponse)
+def update_product_details(
+    request: Request,
+    session: SessionDep,
+    product_id: int,
+    manufacturer_name: Annotated[str, Form(max_length=255)] = "",
+    category_id: Annotated[str, Form(max_length=32)] = "",
+) -> Response:
+    if not is_authenticated(request):
+        return RedirectResponse(url="/login", status_code=303)
+
+    repository = ProductRepository(session)
+    parsed_category: int | None = None
+    try:
+        parsed_category = int(category_id) if category_id.strip() else None
+    except ValueError:
+        parsed_category = None
+        category_error = "Invalid category"
+    else:
+        category_error = None
+
+    error = category_error
+    if error is None:
+        try:
+            repository.update_product_classification(
+                product_id,
+                manufacturer_name=manufacturer_name,
+                category_id=parsed_category,
+            )
+        except ValueError as exc:
+            error = str(exc)
+
+    if error is not None:
+        context = _detail_context(repository, product_id, error=error)
+        if context is None:
+            raise HTTPException(status_code=404, detail="Product not found")
+        return templates.TemplateResponse(
+            request,
+            "product_detail.html",
+            context,
+            status_code=400,
+        )
+
+    return RedirectResponse(url=f"/products/{product_id}", status_code=303)
 
 
 @router.post("/products/{product_id}/sources", response_class=HTMLResponse)

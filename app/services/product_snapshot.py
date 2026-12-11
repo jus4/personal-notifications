@@ -20,6 +20,7 @@ from app.schemas.product_snapshot import (
     SourceSnapshot,
 )
 from app.services.sizes import normalize_sizes
+from app.services.variant_index import sync_offer
 
 logger = logging.getLogger(__name__)
 
@@ -152,10 +153,10 @@ def ingest_product_snapshot(
     *,
     dry_run: bool = False,
 ) -> IngestReport:
-    if snapshot.schema_version not in {2, 3, SCHEMA_VERSION}:
+    if snapshot.schema_version not in {2, 3, 4, SCHEMA_VERSION}:
         raise ValueError(
             f"Unsupported snapshot schema version {snapshot.schema_version}; "
-            f"expected 2, 3 or {SCHEMA_VERSION}"
+            f"expected 2, 3, 4 or {SCHEMA_VERSION}"
         )
 
     snapshot_sources = _snapshot_sources(snapshot)
@@ -492,6 +493,8 @@ def _ingest_product(
         else:
             report.offers_updated += 1
         _apply_offer(link, offer)
+        session.flush()
+        sync_offer(session, link)
 
 
 def _refresh_product(

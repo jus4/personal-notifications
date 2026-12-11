@@ -236,13 +236,17 @@ async def _fetch_html(
     session: AsyncSession,
     url: str,
     *,
+    headers: dict[str, str] | None = None,
     attempts: int = DEFAULT_ATTEMPTS,
 ) -> ResponseLike:
     validate_url(url)
 
     for attempt in range(1, attempts + 1):
         try:
-            response = await session.get(url)
+            if headers:
+                response = await session.get(url, headers=headers)
+            else:
+                response = await session.get(url)
         except RequestsError as exc:
             if attempt >= attempts:
                 raise
@@ -319,7 +323,12 @@ async def fetch_text(
         profile = default_http_profile(get_settings(), html=True)
 
     if session is not None:
-        response = await _fetch_html(session, url, attempts=attempts)
+        response = await _fetch_html(
+            session,
+            url,
+            headers=headers,
+            attempts=attempts,
+        )
         return response.text
 
     if profile.client == "httpx":
